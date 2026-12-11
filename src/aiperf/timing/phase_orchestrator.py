@@ -291,6 +291,9 @@ class PhaseOrchestrator(AIPerfLifecycleMixin):
         self._credit_router.set_transport_dispatched_callback(
             self._callback_handler.on_transport_dispatched
         )
+        self._credit_router.set_streaming_content_callback(
+            self._callback_handler.on_streaming_content
+        )
         self._credit_router.set_fatal_error_callback(self._record_control_fatal_error)
 
         # Phase configuration
