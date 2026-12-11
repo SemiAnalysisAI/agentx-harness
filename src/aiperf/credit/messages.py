@@ -153,6 +153,9 @@ class CreditReturn(
             the EOF event. Finite replay only.
         clock_offset_spread_ns: Range of worker clock-offset samples at EOF;
             bounds correction uncertainty in finite replay.
+        last_streaming_content_ns: Controller-clock timestamp of the latest parsed
+            content chunk, including requests cancelled before emitting a record.
+            Only set for scenarios that require profile metric coverage.
     """
 
     credit: Credit
@@ -168,6 +171,7 @@ class CreditReturn(
     transport_eof_perf_ns: int | None = None
     clock_offset_ns: int | None = None
     clock_offset_spread_ns: int | None = None
+    last_streaming_content_ns: int | None = None
 
 
 class TransportDispatched(Struct, frozen=True, kw_only=True, tag_field="t", tag="td"):
@@ -205,6 +209,24 @@ class FirstToken(Struct, frozen=True, kw_only=True, tag_field="t", tag="ft"):
     phase: CreditPhase
     ttft_ns: int
     phase_index: int | None = None
+
+
+class StreamingContent(Struct, frozen=True, kw_only=True, tag_field="t", tag="sc"):
+    """Rate-limited evidence of content from an in-flight profiling request.
+
+    Does not return a credit, release a slot, or count as a completed request;
+    it only advances the phase's profile-coverage evidence.
+
+    Attributes:
+        phase: Credit phase owning the request.
+        phase_index: Concrete phase index; prevents cross-phase liveness leakage.
+        timestamp_ns: Last parsed content timestamp in controller-clock
+            wall nanoseconds.
+    """
+
+    phase: CreditPhase
+    phase_index: int | None
+    timestamp_ns: int
 
 
 # =============================================================================
@@ -256,6 +278,7 @@ WorkerToRouterMessage: TypeAlias = (
     | CreditReturn
     | FirstToken
     | TransportDispatched
+    | StreamingContent
     | TimePing
 )
 
