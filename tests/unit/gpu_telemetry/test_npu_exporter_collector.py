@@ -299,3 +299,44 @@ npu_chip_info_power{id="0",vdie_id="die1"} 200.0
     assert len(records) == 2
     assert {record.gpu_uuid for record in records} == {"die0", "die1"}
     assert {record.gpu_index for record in records} == {0, 1}
+
+
+def test_query_same_id_distinct_identity_labels_get_distinct_uuids() -> None:
+    payload = """\
+{"status":"success","data":{"result":[
+ {"metric":{"__name__":"npu_chip_info_power","kubernetes_node":"node1","id":"0","device_id":"devA"},"value":[1700000000,"100"]},
+ {"metric":{"__name__":"npu_chip_info_power","kubernetes_node":"node1","id":"0","device_id":"devB"},"value":[1700000000,"200"]}
+]}}
+"""
+
+    records = _query_collector()._parse_query_to_records(payload)
+
+    assert len(records) == 2
+    assert len({record.gpu_uuid for record in records}) == 2
+    assert {record.telemetry_data.ascend_power for record in records} == {
+        100.0,
+        200.0,
+    }
+
+
+def test_gpu_index_is_stable_when_chip_appears_in_later_scrape() -> None:
+    collector = _collector()
+    first = """\
+npu_chip_info_power{id="0",vdie_id="die1"} 200.0
+"""
+    second = """\
+npu_chip_info_power{id="0",vdie_id="die0"} 100.0
+npu_chip_info_power{id="0",vdie_id="die1"} 200.0
+"""
+    third = """\
+npu_chip_info_power{id="0",vdie_id="die1"} 201.0
+"""
+
+    r1 = collector._parse_metrics_to_records(first)
+    r2 = collector._parse_metrics_to_records(second)
+    r3 = collector._parse_metrics_to_records(third)
+
+    index_by_uuid = {record.gpu_uuid: record.gpu_index for record in r2}
+    assert r1[0].gpu_index == index_by_uuid["die1"]
+    assert r3[0].gpu_index == index_by_uuid["die1"]
+    assert r1[0].gpu_index != index_by_uuid["die0"]
