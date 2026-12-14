@@ -439,12 +439,22 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                 continue
             if not candidate_labels or not entry_labels:
                 continue
+            candidate_names = set(candidate_labels)
+            entry_names = set(entry_labels)
+            # Different label namespaces are not comparable. A row that
+            # replaces the discriminator with other labels is not a partial
+            # version of the stored chip and must not claim its UUID.
+            if not (
+                candidate_names <= entry_names
+                or entry_names <= candidate_names
+            ):
+                continue
             if any(
                 name in entry_labels and entry_labels[name] != value
                 for name, value in candidate_labels.items()
             ):
                 continue
-            if set(candidate_labels) & set(entry_labels):
+            if candidate_names & entry_names:
                 compatible.append(entry)
 
         best: dict[str, object] | None = None

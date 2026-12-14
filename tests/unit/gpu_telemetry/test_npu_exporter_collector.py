@@ -572,3 +572,25 @@ npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
     assert first[0].gpu_uuid == "0/die0"
     assert power.get("0/die0") == pytest.approx(100.0)
     assert set(power.values()) == {100.0, 200.0}
+
+
+def test_ambiguous_extra_label_row_cannot_claim_vdie_chip() -> None:
+    collector = _collector()
+    prior = 'npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0\n'
+    scrape = """\
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die1"} 200.0
+npu_chip_info_temperature{id="0",device_id="dev0",serial_number="SN-1"} 45.0
+"""
+
+    first = collector._parse_metrics_to_records(prior)
+    after = collector._parse_metrics_to_records(scrape)
+
+    power = {
+        r.gpu_uuid: r.telemetry_data.ascend_power
+        for r in after
+        if r.telemetry_data.ascend_power is not None
+    }
+    assert first[0].gpu_uuid == "0/die0"
+    assert power.get("0/die0") == pytest.approx(100.0)
+    assert set(power.values()) == {100.0, 200.0}
