@@ -87,22 +87,67 @@ def _resolve_identities(
 ) -> list[str]:
     """Resolve one stable identity per sample for a ``(node, chip_id)`` group.
 
-    Only an identity label present on *every* row of the group is allowed to
-    define the chip key. An optional metric that carries an extra ``vdie_id``
-    must not change the identity, and missing labels must not split a chip's
-    power/temperature/utilization records. If a label is common to all rows,
-    the most specific such label is used; it is also the discriminator when it
-    has multiple values for chips sharing one node-local id.
+    If an identity label has multiple values anywhere in the group, those
+    values are distinct chips sharing the node-local id; prefer the most
+    specific such discriminator, even if a more specific label is constant.
+    Rows that omit the discriminator are matched to the one chip whose other
+    labels match; otherwise they get a separate key rather than collapsing the
+    chips. When no identity label has multiple values, all rows are one chip;
+    only labels present on every row determine the canonical gpu_uuid, so an
+    optional metric's extra label cannot split the chip.
     """
+    values_by_label: dict[str, set[str]] = {}
+    for name in _IDENTITY_LABELS:
+        values = {labels.get(name) for labels in labels_list if labels.get(name)}
+        if values:
+            values_by_label[name] = values
+
+    discriminators = [
+        name for name, values in values_by_label.items() if len(values) > 1
+    ]
+    if discriminators:
+        discriminator = next(
+            name for name in reversed(_IDENTITY_LABELS) if name in discriminators
+        )
+        chip_values: dict[tuple[str, str], set[str]] = {}
+        for labels in labels_list:
+            value = labels.get(discriminator)
+            if not value:
+                continue
+            for name in _IDENTITY_LABELS:
+                if name != discriminator and labels.get(name):
+                    chip_values.setdefault((name, labels[name]), set()).add(value)
+
+        resolved: list[str] = []
+        for row_index, labels in enumerate(labels_list):
+            value = labels.get(discriminator)
+            if value:
+                resolved.append(value)
+                continue
+            candidates: set[str] | None = None
+            for name in _IDENTITY_LABELS:
+                if name == discriminator or not labels.get(name):
+                    continue
+                matched = chip_values.get((name, labels[name]), set())
+                candidates = set(matched) if candidates is None else candidates & matched
+            if candidates is not None and len(candidates) == 1:
+                resolved.append(next(iter(candidates)))
+                continue
+            present = ";".join(
+                f"{name}={labels[name]}"
+                for name in reversed(_IDENTITY_LABELS)
+                if labels.get(name)
+            )
+            resolved.append(present or f"NPU-{chip_index}-{row_index}")
+        return resolved
+
     common = [
         name for name in _IDENTITY_LABELS
         if all(labels.get(name) for labels in labels_list)
     ]
-    chosen = None
-    for name in reversed(_IDENTITY_LABELS):
-        if name in common:
-            chosen = name
-            break
+    chosen = next(
+        (name for name in reversed(_IDENTITY_LABELS) if name in common), None
+    )
     if chosen is None:
         return [f"NPU-{chip_index}"] * len(labels_list)
     return [labels.get(chosen) or f"NPU-{chip_index}" for labels in labels_list]

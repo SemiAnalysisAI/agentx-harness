@@ -416,3 +416,48 @@ npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
     r2 = collector._parse_metrics_to_records(second)
 
     assert r1[0].gpu_uuid == r2[0].gpu_uuid
+
+
+def test_constant_specific_label_does_not_hide_less_specific_discriminator() -> None:
+    text = """\
+npu_chip_info_power{id="0",vdie_id="same",device_id="dev0"} 100.0
+npu_chip_info_power{id="0",vdie_id="same",device_id="dev1"} 200.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    assert len(records) == 2
+    assert {record.gpu_uuid for record in records} == {"0/dev0", "0/dev1"}
+    assert {record.telemetry_data.ascend_power for record in records} == {
+        100.0,
+        200.0,
+    }
+
+
+def test_missing_discriminator_row_matches_chip_by_other_label() -> None:
+    text = """\
+npu_chip_info_power{id="0",vdie_id="die0",device_id="dev0"} 100.0
+npu_chip_info_power{id="0",vdie_id="die1",device_id="dev1"} 200.0
+npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    by_uuid = {record.gpu_uuid: record for record in records}
+    assert len(records) == 2
+    assert by_uuid["0/die0"].telemetry_data.ascend_temperature == pytest.approx(45.0)
+    assert by_uuid["0/die1"].telemetry_data.ascend_temperature is None
+
+
+def test_missing_discriminator_rows_do_not_collapse_power_chips() -> None:
+    text = """\
+npu_chip_info_power{id="0",vdie_id="die0",device_id="shared"} 100.0
+npu_chip_info_power{id="0",vdie_id="die1",device_id="shared"} 200.0
+npu_chip_info_temperature{id="0",device_id="shared"} 45.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    power = [r for r in records if r.telemetry_data.ascend_power is not None]
+    assert len(power) == 2
+    assert {r.telemetry_data.ascend_power for r in power} == {100.0, 200.0}
