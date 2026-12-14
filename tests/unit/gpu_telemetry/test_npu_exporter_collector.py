@@ -554,3 +554,21 @@ def test_missing_optional_identity_label_still_matches_known_chip() -> None:
 
     assert r1[0].gpu_uuid == r2[0].gpu_uuid == "0/die0"
     assert r2[0].telemetry_data.ascend_power == pytest.approx(101.0)
+
+
+def test_fully_labeled_candidate_is_matched_before_partial_row() -> None:
+    collector = _collector()
+    prior = 'npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0\n'
+    scrape = """\
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die1"} 200.0
+npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
+"""
+
+    first = collector._parse_metrics_to_records(prior)
+    after = collector._parse_metrics_to_records(scrape)
+
+    power = {r.gpu_uuid: r.telemetry_data.ascend_power for r in after if r.telemetry_data.ascend_power is not None}
+    assert first[0].gpu_uuid == "0/die0"
+    assert power.get("0/die0") == pytest.approx(100.0)
+    assert set(power.values()) == {100.0, 200.0}

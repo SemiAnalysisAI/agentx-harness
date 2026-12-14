@@ -244,6 +244,17 @@ def _build_query_url(url: str) -> tuple[str, float | None]:
     return normalized, interval
 
 
+def _candidate_specificity(rows: list[tuple[object, ...]]) -> int:
+    """Count distinct identity labels present on a candidate chip's rows."""
+    names = {
+        name
+        for row in rows
+        for name in _IDENTITY_LABELS
+        if isinstance(row[2], dict) and row[2].get(name)
+    }
+    return len(names)
+
+
 def _parse_text_sample(sample: Any) -> tuple[str, int] | None:
     """Return ``(telemetry_field, chip_index)`` for a mapped, finite sample."""
     field_name = ASCEND_TO_FIELD_MAPPING.get(sample.name.removesuffix("_total"))
@@ -613,7 +624,9 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             candidates: dict[str, list[tuple[str, float, dict[str, str]]]] = {}
             for entry, identity in zip(entries, identities):
                 candidates.setdefault(identity, []).append(entry)
-            for identity in sorted(candidates):
+            for identity in sorted(
+                candidates, key=lambda item: (-_candidate_specificity(candidates[item]), item)
+            ):
                 rows = candidates[identity]
                 gpu_uuid, gpu_index = self._resolve_chip_uuid(
                     kind="text",
@@ -703,7 +716,9 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             candidates: dict[str, list[tuple[str, float, dict[str, str], str]]] = {}
             for entry, identity in zip(entries, identities):
                 candidates.setdefault(identity, []).append(entry)
-            for identity in sorted(candidates):
+            for identity in sorted(
+                candidates, key=lambda item: (-_candidate_specificity(candidates[item]), item)
+            ):
                 rows = candidates[identity]
                 gpu_uuid, gpu_index = self._resolve_chip_uuid(
                     kind="query",
