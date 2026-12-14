@@ -82,10 +82,32 @@ def _finite_float(value: object) -> float | None:
     return parsed if math.isfinite(parsed) else None
 
 
-def _identity_name(labels: dict[str, str], chip_index: int) -> str:
-    """Return a stable per-chip identity, falling back to the chip index."""
-    values = [labels[name] for name in _IDENTITY_LABELS if labels.get(name)]
-    return "/".join(values) if values else f"NPU-{chip_index}"
+def _resolve_identities(
+    labels_list: list[dict[str, str]], chip_index: int
+) -> list[str]:
+    """Resolve one identity per sample for a ``(node, chip_id)`` group.
+
+    A chip can appear in several metric families whose label sets differ (for
+    example, power carries an extra ``vdie_id``). If no identity label has more
+    than one value in the group, all rows describe one chip and must merge; only
+    when a label actually distinguishes multiple chips do we split by it.
+    """
+    for name in _IDENTITY_LABELS:
+        values = {labels.get(name) for labels in labels_list if labels.get(name)}
+        if len(values) > 1:
+            return [
+                labels.get(name) or f"NPU-{chip_index}" for labels in labels_list
+            ]
+    canonical = next(
+        (
+            labels[name]
+            for labels in labels_list
+            for name in _IDENTITY_LABELS
+            if labels.get(name)
+        ),
+        None,
+    )
+    return [canonical or f"NPU-{chip_index}"] * len(labels_list)
 
 
 def _stable_gpu_index(
@@ -229,13 +251,12 @@ def _text_gpu_metadata(
     gpu_index: int,
     chip_index: int,
     hostname: str | None,
+    identity: str,
 ) -> GpuMetadata:
-    identity = _identity_name(labels, chip_index)
-    if hostname:
-        identity = f"{hostname}/{identity}"
+    gpu_uuid = f"{hostname}/{identity}" if hostname else identity
     return GpuMetadata(
         gpu_index=gpu_index,
-        gpu_uuid=identity,
+        gpu_uuid=gpu_uuid,
         gpu_model_name=_first_label(labels, _MODEL_LABELS) or "Ascend NPU",
         device=_first_label(labels, _DEVICE_LABELS) or f"npu{chip_index}",
         hostname=hostname,
@@ -249,14 +270,15 @@ def _query_gpu_metadata(
     node: str,
     raw_index: str,
     chip_index: int,
+    chip_id: int,
+    identity: str,
 ) -> GpuMetadata:
-    if _first_label(metric, _IDENTITY_LABELS):
-        identity = f"{node}/{_identity_name(metric, chip_index)}"
-    else:
-        identity = f"{node}/{raw_index}"
+    gpu_uuid = (
+        f"{node}/{raw_index}" if identity == f"NPU-{chip_id}" else f"{node}/{identity}"
+    )
     return GpuMetadata(
         gpu_index=chip_index,
-        gpu_uuid=identity,
+        gpu_uuid=gpu_uuid,
         gpu_model_name=_first_label(metric, _MODEL_LABELS) or "Ascend NPU",
         device=f"npu{chip_index}",
         hostname=node,
@@ -300,42 +322,6 @@ def _parse_query_value(item: object) -> tuple[float, float] | None:
         return None
     source_ts = _finite_float(value[0])
     return raw_value, source_ts if source_ts is not None else 0.0
-
-
-def _ingest_query_item(
-    item: object,
-    samples: dict[tuple[int, str], dict[str, float]],
-    metadata: dict[tuple[int, str], GpuMetadata],
-    node_order: dict[str, int],
-    index_by_key: dict[tuple[str | None, str], int],
-) -> float | None:
-    """Merge one Prometheus vector item into the per-chip sample maps."""
-    parsed_metric = _parse_query_metric(item)
-    if parsed_metric is None:
-        return None
-    parsed_value = _parse_query_value(item)
-    if parsed_value is None:
-        return None
-    field_name, metric, chip_id, raw_index, node_label = parsed_metric
-    raw_value, source_ts = parsed_value
-    if not _value_in_range(field_name, raw_value):
-        return source_ts
-    node = node_label or "unknown"
-    if node not in node_order:
-        node_order[node] = len(node_order)
-    base_index = node_order[node] * 1000 + chip_id
-    identity = _identity_name(metric, chip_id)
-    key = (base_index, identity)
-    if key not in metadata:
-        gpu_index = _stable_gpu_index(index_by_key, node, identity, base_index)
-        metadata[key] = _query_gpu_metadata(
-            metric,
-            node=node,
-            raw_index=raw_index,
-            chip_index=gpu_index,
-        )
-    samples.setdefault(key, {})[field_name] = raw_value
-    return source_ts
 
 
 class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
@@ -444,9 +430,9 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             return []
 
         timestamp_ns = time.time_ns()
-        samples: dict[tuple[str | None, int, str], dict[str, float]] = {}
-        metadata: dict[tuple[str | None, int, str], GpuMetadata] = {}
-        node_order: dict[str | None, int] = {}
+        raw_groups: dict[
+            tuple[str | None, int], list[tuple[str, float, dict[str, str]]]
+        ] = {}
 
         try:
             for family in text_string_to_metric_families(metrics_data):
@@ -456,29 +442,37 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                         continue
                     field_name, chip_index = parsed
                     hostname = _first_label(sample.labels, _HOSTNAME_LABELS)
-                    identity = _identity_name(sample.labels, chip_index)
-                    if hostname not in node_order:
-                        node_order[hostname] = len(node_order)
-                    base_index = (
-                        node_order[hostname] * 1000 + chip_index
-                        if hostname
-                        else chip_index
+                    raw_groups.setdefault((hostname, chip_index), []).append(
+                        (field_name, sample.value, sample.labels)
                     )
-                    key = (hostname, chip_index, identity)
-                    if key not in metadata:
-                        gpu_index = _stable_gpu_index(
-                            self._gpu_index_by_key, hostname, identity, base_index
-                        )
-                        metadata[key] = _text_gpu_metadata(
-                            sample.labels,
-                            gpu_index=gpu_index,
-                            chip_index=chip_index,
-                            hostname=hostname,
-                        )
-                    samples.setdefault(key, {})[field_name] = sample.value
         except ValueError as exc:
             self.warning(f"Failed to parse NPU Prometheus metrics: {exc}")
             return []
+
+        samples: dict[tuple[str | None, int, str], dict[str, float]] = {}
+        metadata: dict[tuple[str | None, int, str], GpuMetadata] = {}
+        node_order: dict[str | None, int] = {}
+        for (hostname, chip_index), entries in raw_groups.items():
+            identities = _resolve_identities([entry[2] for entry in entries], chip_index)
+            if hostname not in node_order:
+                node_order[hostname] = len(node_order)
+            base_index = (
+                node_order[hostname] * 1000 + chip_index if hostname else chip_index
+            )
+            for (field_name, value, labels), identity in zip(entries, identities):
+                key = (hostname, chip_index, identity)
+                if key not in metadata:
+                    gpu_index = _stable_gpu_index(
+                        self._gpu_index_by_key, hostname, identity, base_index
+                    )
+                    metadata[key] = _text_gpu_metadata(
+                        labels,
+                        gpu_index=gpu_index,
+                        chip_index=chip_index,
+                        hostname=hostname,
+                        identity=identity,
+                    )
+                samples.setdefault(key, {})[field_name] = value
 
         records: list[TelemetryRecord] = []
         for key, metrics in samples.items():
@@ -497,10 +491,10 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
     def _parse_query_to_records(self, payload: str) -> list[TelemetryRecord]:
         """Parse a Prometheus ``/api/v1/query`` JSON response into records.
 
-        Multi-node responses are keyed by ``kubernetes_node`` so different
-        nodes with the same chip ``id`` do not overwrite each other. The
-        synthetic ``gpu_index`` is offset per node; ``gpu_uuid`` retains the
-        real ``<node>/<chip-id>`` identity for reporting.
+        Multi-node responses are grouped by ``(node, chip_id)`` and then split
+        only when an identity label actually distinguishes several chips. The
+        synthetic ``gpu_index`` is assigned once per identity and reused across
+        scrapes; ``gpu_uuid`` retains the node-local identity for reporting.
         """
         if not payload.strip():
             return []
@@ -518,14 +512,48 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             return []
 
         timestamp_ns = time.time_ns()
+        raw_groups: dict[
+            tuple[str, int], list[tuple[str, float, dict[str, str], str]]
+        ] = {}
+        for item in result:
+            parsed_metric = _parse_query_metric(item)
+            parsed_value = _parse_query_value(item)
+            if parsed_metric is None or parsed_value is None:
+                continue
+            field_name, metric, chip_id, raw_index, node_label = parsed_metric
+            raw_value, _source_ts = parsed_value
+            if not _value_in_range(field_name, raw_value):
+                continue
+            node = node_label or "unknown"
+            raw_groups.setdefault((node, chip_id), []).append(
+                (field_name, raw_value, metric, raw_index)
+            )
+
         samples: dict[tuple[int, str], dict[str, float]] = {}
         metadata: dict[tuple[int, str], GpuMetadata] = {}
         node_order: dict[str, int] = {}
-
-        for item in result:
-            _ingest_query_item(
-                item, samples, metadata, node_order, self._gpu_index_by_key
-            )
+        for (node, chip_id), entries in raw_groups.items():
+            identities = _resolve_identities([entry[2] for entry in entries], chip_id)
+            if node not in node_order:
+                node_order[node] = len(node_order)
+            base_index = node_order[node] * 1000 + chip_id
+            for (field_name, raw_value, metric, raw_index), identity in zip(
+                entries, identities
+            ):
+                key = (base_index, identity)
+                if key not in metadata:
+                    gpu_index = _stable_gpu_index(
+                        self._gpu_index_by_key, node, identity, base_index
+                    )
+                    metadata[key] = _query_gpu_metadata(
+                        metric,
+                        node=node,
+                        raw_index=raw_index,
+                        chip_index=gpu_index,
+                        chip_id=chip_id,
+                        identity=identity,
+                    )
+                samples.setdefault(key, {})[field_name] = raw_value
 
         records: list[TelemetryRecord] = []
         for key, metrics in samples.items():

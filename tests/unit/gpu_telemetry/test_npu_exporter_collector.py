@@ -340,3 +340,35 @@ npu_chip_info_power{id="0",vdie_id="die1"} 201.0
     assert r1[0].gpu_index == index_by_uuid["die1"]
     assert r3[0].gpu_index == index_by_uuid["die1"]
     assert r1[0].gpu_index != index_by_uuid["die0"]
+
+
+def test_extra_identity_label_does_not_split_chip_metrics() -> None:
+    text = """\
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0
+npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
+npu_chip_info_utilization{id="0",vdie_id="die0"} 88.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    assert len(records) == 1
+    assert records[0].gpu_uuid == "dev0"
+    assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
+    assert records[0].telemetry_data.ascend_temperature == pytest.approx(45.0)
+    assert records[0].telemetry_data.ascend_aicore_utilization == pytest.approx(88.0)
+
+
+def test_query_extra_identity_label_does_not_split_chip_metrics() -> None:
+    payload = """\
+{"status":"success","data":{"result":[
+ {"metric":{"__name__":"npu_chip_info_power","kubernetes_node":"node1","id":"0","device_id":"dev0"},"value":[1700000000,"100"]},
+ {"metric":{"__name__":"npu_chip_info_temperature","kubernetes_node":"node1","id":"0","device_id":"dev0","vdie_id":"die0"},"value":[1700000000,"45"]}
+]}}
+"""
+
+    records = _query_collector()._parse_query_to_records(payload)
+
+    assert len(records) == 1
+    assert records[0].gpu_uuid == "node1/dev0"
+    assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
+    assert records[0].telemetry_data.ascend_temperature == pytest.approx(45.0)
