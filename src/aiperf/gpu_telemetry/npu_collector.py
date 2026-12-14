@@ -153,32 +153,6 @@ def _resolve_identities(
     return [labels.get(chosen) or f"NPU-{chip_index}" for labels in labels_list]
 
 
-def _stable_gpu_index(
-    index_by_key: dict[tuple[str | None, int, str], int],
-    node: str | None,
-    chip_id: int,
-    identity: str,
-    base_index: int,
-) -> int:
-    """Assign and remember a stable gpu_index for a chip identity.
-
-    A chip's natural index is the node-local NPU index. Chips that share that
-    index (multi-die NPUs) need a synthetic index, but it must not depend on
-    which subset of chips arrived in this scrape or on scrape order; otherwise
-    TelemetryHierarchy can merge two devices under one gpu_N summary.
-    """
-    key = (node, chip_id, identity)
-    existing = index_by_key.get(key)
-    if existing is not None:
-        return existing
-    used = set(index_by_key.values())
-    assigned = base_index
-    while assigned in used:
-        assigned += 1
-    index_by_key[key] = assigned
-    return assigned
-
-
 def _value_in_range(field_name: str, value: float) -> bool:
     """Reject only out-of-range Ascend fields instead of aborting a whole scrape."""
     if field_name == "ascend_power":
@@ -296,14 +270,8 @@ def _text_gpu_metadata(
     chip_index: int,
     hostname: str | None,
     identity: str,
+    gpu_uuid: str,
 ) -> GpuMetadata:
-    fallback = identity == f"NPU-{chip_index}"
-    if fallback:
-        gpu_uuid = f"{hostname}/{identity}" if hostname else identity
-    elif hostname:
-        gpu_uuid = f"{hostname}/{chip_index}/{identity}"
-    else:
-        gpu_uuid = f"{chip_index}/{identity}"
     return GpuMetadata(
         gpu_index=gpu_index,
         gpu_uuid=gpu_uuid,
@@ -322,11 +290,8 @@ def _query_gpu_metadata(
     chip_index: int,
     chip_id: int,
     identity: str,
+    gpu_uuid: str,
 ) -> GpuMetadata:
-    if identity == f"NPU-{chip_id}":
-        gpu_uuid = f"{node}/{raw_index}"
-    else:
-        gpu_uuid = f"{node}/{chip_id}/{identity}"
     return GpuMetadata(
         gpu_index=chip_index,
         gpu_uuid=gpu_uuid,
@@ -404,7 +369,7 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         collector_id: str = "npu_telemetry_collector",
     ) -> None:
         self._query_mode = _is_prometheus_query_url(npu_url)
-        self._gpu_index_by_key: dict[tuple[str | None, int, str], int] = {}
+        self._chip_registry: dict[tuple[str | None, int], list[dict[str, object]]] = {}
         if self._query_mode:
             npu_url, url_interval = _build_query_url(npu_url)
             if url_interval is not None:
@@ -417,6 +382,112 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             error_callback=error_callback,
             id=collector_id,
         )
+
+    def _begin_scrape(self) -> None:
+        for entries in self._chip_registry.values():
+            for entry in entries:
+                entry["claimed"] = False
+
+    def _resolve_chip_uuid(
+        self,
+        *,
+        kind: str,
+        node: str | None,
+        chip_id: int,
+        identity: str,
+        labels_list: list[dict[str, str]],
+        base_index: int,
+        raw_index: str,
+    ) -> tuple[str, int]:
+        """Return the persistent ``(gpu_uuid, gpu_index)`` for a candidate chip.
+
+        A chip's UUID and index are assigned once and reused across scrapes. A
+        later scrape that splits one known chip into two candidates (for example
+        when a sibling die appears and exposes ``vdie_id``) keeps the old UUID
+        for one matching candidate and allocates a new one for the other, rather
+        than renaming both. Label matching uses every identity label observed on
+        the chip, so optional labels appearing later do not change its UUID.
+        """
+        entries = self._chip_registry.setdefault((node, chip_id), [])
+        candidate_labels: dict[str, str] = {}
+        for labels in labels_list:
+            for name in _IDENTITY_LABELS:
+                value = labels.get(name)
+                if value:
+                    candidate_labels.setdefault(name, value)
+
+        best: dict[str, object] | None = None
+        best_score = -1
+        for entry in entries:
+            if entry["claimed"]:
+                continue
+            entry_labels = entry["labels"]
+            assert isinstance(entry_labels, dict)
+            if any(
+                name in entry_labels and entry_labels[name] != value
+                for name, value in candidate_labels.items()
+            ):
+                continue
+            overlap = sum(
+                1 for name, value in candidate_labels.items()
+                if entry_labels.get(name) == value
+            )
+            same_identity = entry["identity"] == identity
+            if overlap == 0 and not same_identity:
+                continue
+            score = overlap * 10 + (1 if same_identity else 0)
+            if score > best_score:
+                best, best_score = entry, score
+
+        if best is not None:
+            best["claimed"] = True
+            best_labels = best["labels"]
+            assert isinstance(best_labels, dict)
+            for name, value in candidate_labels.items():
+                best_labels.setdefault(name, value)
+            return str(best["uuid"]), int(best["index"])
+
+        if kind == "text":
+            fallback = identity == f"NPU-{chip_id}"
+            if fallback:
+                uuid = f"{node}/{identity}" if node else identity
+            elif node:
+                uuid = f"{node}/{chip_id}/{identity}"
+            else:
+                uuid = f"{chip_id}/{identity}"
+        else:
+            uuid = (
+                f"{node}/{raw_index}"
+                if identity == f"NPU-{chip_id}"
+                else f"{node}/{chip_id}/{identity}"
+            )
+
+        existing_uuids = {
+            str(entry["uuid"])
+            for group in self._chip_registry.values()
+            for entry in group
+        }
+        if uuid in existing_uuids:
+            suffix = 2
+            while f"{uuid}#{suffix}" in existing_uuids:
+                suffix += 1
+            uuid = f"{uuid}#{suffix}"
+        used_indices = {
+            int(entry["index"])
+            for group in self._chip_registry.values()
+            for entry in group
+        }
+        index = base_index
+        while index in used_indices:
+            index += 1
+        entries.append({
+            "uuid": uuid,
+            "index": index,
+            "identity": identity,
+            "labels": dict(candidate_labels),
+            "claimed": True,
+        })
+        return uuid, index
 
     async def _fetch_metrics_text(self) -> FetchResult:
         """Fetch JSON from a Prometheus query endpoint.
@@ -480,6 +551,7 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         if not metrics_data.strip():
             return []
 
+        self._begin_scrape()
         timestamp_ns = time.time_ns()
         raw_groups: dict[
             tuple[str | None, int], list[tuple[str, float, dict[str, str]]]
@@ -500,8 +572,8 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             self.warning(f"Failed to parse NPU Prometheus metrics: {exc}")
             return []
 
-        samples: dict[tuple[str | None, int, str], dict[str, float]] = {}
-        metadata: dict[tuple[str | None, int, str], GpuMetadata] = {}
+        samples: dict[str, dict[str, float]] = {}
+        metadata: dict[str, GpuMetadata] = {}
         node_order: dict[str | None, int] = {}
         for (hostname, chip_index), entries in raw_groups.items():
             identities = _resolve_identities([entry[2] for entry in entries], chip_index)
@@ -510,34 +582,41 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             base_index = (
                 node_order[hostname] * 1000 + chip_index if hostname else chip_index
             )
-            for (field_name, value, labels), identity in zip(entries, identities):
-                key = (hostname, chip_index, identity)
-                if key not in metadata:
-                    gpu_index = _stable_gpu_index(
-                        self._gpu_index_by_key,
-                        hostname,
-                        chip_index,
-                        identity,
-                        base_index,
-                    )
-                    metadata[key] = _text_gpu_metadata(
-                        labels,
+            candidates: dict[str, list[tuple[str, float, dict[str, str]]]] = {}
+            for entry, identity in zip(entries, identities):
+                candidates.setdefault(identity, []).append(entry)
+            for identity in sorted(candidates):
+                rows = candidates[identity]
+                gpu_uuid, gpu_index = self._resolve_chip_uuid(
+                    kind="text",
+                    node=hostname,
+                    chip_id=chip_index,
+                    identity=identity,
+                    labels_list=[row[2] for row in rows],
+                    base_index=base_index,
+                    raw_index=str(chip_index),
+                )
+                if gpu_uuid not in metadata:
+                    metadata[gpu_uuid] = _text_gpu_metadata(
+                        rows[0][2],
                         gpu_index=gpu_index,
                         chip_index=chip_index,
                         hostname=hostname,
                         identity=identity,
+                        gpu_uuid=gpu_uuid,
                     )
-                samples.setdefault(key, {})[field_name] = value
+                for field_name, value, _labels in rows:
+                    samples.setdefault(gpu_uuid, {})[field_name] = value
 
         records: list[TelemetryRecord] = []
-        for key, metrics in samples.items():
+        for gpu_uuid, metrics in samples.items():
             if "ascend_power" not in metrics:
                 continue
             records.append(
                 TelemetryRecord(
                     timestamp_ns=timestamp_ns,
                     telemetry_source_url=self._display_url,
-                    **metadata[key].model_dump(),
+                    **metadata[gpu_uuid].model_dump(),
                     telemetry_data=TelemetryMetrics(**metrics),
                 )
             )
@@ -547,9 +626,9 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         """Parse a Prometheus ``/api/v1/query`` JSON response into records.
 
         Multi-node responses are grouped by ``(node, chip_id)`` and then split
-        only when an identity label actually distinguishes several chips. The
-        synthetic ``gpu_index`` is assigned once per identity and reused across
-        scrapes; ``gpu_uuid`` retains the node-local identity for reporting.
+        only when an identity label actually distinguishes several chips. Chip
+        UUIDs and synthetic gpu_index values are persisted across scrapes so a
+        later label or sibling die cannot rename an existing series.
         """
         if not payload.strip():
             return []
@@ -566,6 +645,7 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         if not isinstance(result, list):
             return []
 
+        self._begin_scrape()
         timestamp_ns = time.time_ns()
         raw_groups: dict[
             tuple[str, int], list[tuple[str, float, dict[str, str], str]]
@@ -584,41 +664,50 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                 (field_name, raw_value, metric, raw_index)
             )
 
-        samples: dict[tuple[int, str], dict[str, float]] = {}
-        metadata: dict[tuple[int, str], GpuMetadata] = {}
+        samples: dict[str, dict[str, float]] = {}
+        metadata: dict[str, GpuMetadata] = {}
         node_order: dict[str, int] = {}
         for (node, chip_id), entries in raw_groups.items():
             identities = _resolve_identities([entry[2] for entry in entries], chip_id)
             if node not in node_order:
                 node_order[node] = len(node_order)
             base_index = node_order[node] * 1000 + chip_id
-            for (field_name, raw_value, metric, raw_index), identity in zip(
-                entries, identities
-            ):
-                key = (base_index, identity)
-                if key not in metadata:
-                    gpu_index = _stable_gpu_index(
-                        self._gpu_index_by_key, node, chip_id, identity, base_index
-                    )
-                    metadata[key] = _query_gpu_metadata(
-                        metric,
+            candidates: dict[str, list[tuple[str, float, dict[str, str], str]]] = {}
+            for entry, identity in zip(entries, identities):
+                candidates.setdefault(identity, []).append(entry)
+            for identity in sorted(candidates):
+                rows = candidates[identity]
+                gpu_uuid, gpu_index = self._resolve_chip_uuid(
+                    kind="query",
+                    node=node,
+                    chip_id=chip_id,
+                    identity=identity,
+                    labels_list=[row[2] for row in rows],
+                    base_index=base_index,
+                    raw_index=rows[0][3],
+                )
+                if gpu_uuid not in metadata:
+                    metadata[gpu_uuid] = _query_gpu_metadata(
+                        rows[0][2],
                         node=node,
-                        raw_index=raw_index,
+                        raw_index=rows[0][3],
                         chip_index=gpu_index,
                         chip_id=chip_id,
                         identity=identity,
+                        gpu_uuid=gpu_uuid,
                     )
-                samples.setdefault(key, {})[field_name] = raw_value
+                for field_name, raw_value, _metric, _raw_index in rows:
+                    samples.setdefault(gpu_uuid, {})[field_name] = raw_value
 
         records: list[TelemetryRecord] = []
-        for key, metrics in samples.items():
+        for gpu_uuid, metrics in samples.items():
             if "ascend_power" not in metrics:
                 continue
             records.append(
                 TelemetryRecord(
                     timestamp_ns=timestamp_ns,
                     telemetry_source_url=self._display_url,
-                    **metadata[key].model_dump(),
+                    **metadata[gpu_uuid].model_dump(),
                     telemetry_data=TelemetryMetrics(**metrics),
                 )
             )

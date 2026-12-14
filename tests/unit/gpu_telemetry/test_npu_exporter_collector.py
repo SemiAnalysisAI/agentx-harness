@@ -461,3 +461,26 @@ npu_chip_info_temperature{id="0",device_id="shared"} 45.0
     power = [r for r in records if r.telemetry_data.ascend_power is not None]
     assert len(power) == 2
     assert {r.telemetry_data.ascend_power for r in power} == {100.0, 200.0}
+
+
+def test_solo_chip_keeps_uuid_when_sibling_appears() -> None:
+    collector = _collector()
+    solo = 'npu_chip_info_power{id="0",device_id="dev0"} 100.0\n'
+    siblings = """\
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 101.0
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die1"} 200.0
+"""
+
+    first = collector._parse_metrics_to_records(solo)
+    second = collector._parse_metrics_to_records(siblings)
+    third = collector._parse_metrics_to_records(siblings)
+
+    assert first[0].gpu_uuid == "0/dev0"
+    assert "0/dev0" in {record.gpu_uuid for record in second}
+    assert {record.gpu_uuid for record in second} == {
+        record.gpu_uuid for record in third
+    }
+    assert {record.telemetry_data.ascend_power for record in second} == {
+        101.0,
+        200.0,
+    }
