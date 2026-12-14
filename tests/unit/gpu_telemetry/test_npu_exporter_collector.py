@@ -520,3 +520,37 @@ def test_identity_text_in_different_label_namespaces_does_not_match() -> None:
 
     assert first[0].gpu_uuid != second[0].gpu_uuid
     assert second[0].telemetry_data.ascend_power == pytest.approx(200.0)
+
+
+def test_new_identity_label_is_persisted_for_siblings() -> None:
+    collector = _collector()
+    first = 'npu_chip_info_power{id="0",device_id="dev0"} 100.0\n'
+    second = (
+        'npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0\n'
+    )
+    third = (
+        'npu_chip_info_power{id="0",device_id="dev0",vdie_id="die1"} 200.0\n'
+    )
+
+    r1 = collector._parse_metrics_to_records(first)
+    r2 = collector._parse_metrics_to_records(second)
+    r3 = collector._parse_metrics_to_records(third)
+
+    assert r1[0].gpu_uuid == "0/dev0"
+    assert r2[0].gpu_uuid == "0/dev0"
+    assert r3[0].gpu_uuid != "0/dev0"
+    assert r3[0].telemetry_data.ascend_power == pytest.approx(200.0)
+
+
+def test_missing_optional_identity_label_still_matches_known_chip() -> None:
+    collector = _collector()
+    first = (
+        'npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0\n'
+    )
+    second = 'npu_chip_info_power{id="0",device_id="dev0"} 101.0\n'
+
+    r1 = collector._parse_metrics_to_records(first)
+    r2 = collector._parse_metrics_to_records(second)
+
+    assert r1[0].gpu_uuid == r2[0].gpu_uuid == "0/die0"
+    assert r2[0].telemetry_data.ascend_power == pytest.approx(101.0)

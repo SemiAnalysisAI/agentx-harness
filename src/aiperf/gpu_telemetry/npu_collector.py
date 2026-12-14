@@ -416,38 +416,63 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                 if value:
                     candidate_labels.setdefault(name, value)
 
-        best: dict[str, object] | None = None
-        best_score = -1
+        compatible: list[dict[str, object]] = []
         for entry in entries:
             if entry["claimed"]:
                 continue
             entry_labels = entry["labels"]
             assert isinstance(entry_labels, dict)
-            if candidate_labels:
-                # A candidate must carry every identity label the persistent
-                # chip already knows; a partial row cannot steal the UUID of a
-                # more specifically identified sibling.
-                if not entry_labels:
-                    continue
-                if any(
-                    candidate_labels.get(name) != value
-                    for name, value in entry_labels.items()
-                ):
-                    continue
-                overlap = len(entry_labels)
-            else:
-                # Only label-less exporters may match by the synthetic
-                # fallback token; label namespaces are not comparable.
-                if entry_labels or entry["identity"] != identity:
-                    continue
-                overlap = 0
-            score = overlap * 10
-            if score > best_score:
-                best, best_score = entry, score
+            if not candidate_labels and not entry_labels:
+                if entry["identity"] == identity:
+                    compatible.append(entry)
+                continue
+            if not candidate_labels or not entry_labels:
+                continue
+            if any(
+                name in entry_labels and entry_labels[name] != value
+                for name, value in candidate_labels.items()
+            ):
+                continue
+            if set(candidate_labels) & set(entry_labels):
+                compatible.append(entry)
+
+        best: dict[str, object] | None = None
+        if len(compatible) == 1:
+            best = compatible[0]
+        elif compatible:
+            # Prefer an entry whose known labels are fully covered by this
+            # candidate; among those choose the most specific (largest label
+            # set) match. A partial row therefore cannot claim a sibling.
+            covered = [
+                entry
+                for entry in compatible
+                if set(entry["labels"]) <= set(candidate_labels)
+            ]
+            if covered:
+                max_labels = max(len(entry["labels"]) for entry in covered)
+                top = [
+                    entry for entry in covered
+                    if len(entry["labels"]) == max_labels
+                ]
+                if len(top) == 1:
+                    best = top[0]
+            if best is None and candidate_labels:
+                # Missing optional labels are acceptable only when exactly one
+                # possible persistent chip exists.
+                supersets = [
+                    entry for entry in compatible
+                    if set(candidate_labels) <= set(entry["labels"])
+                ]
+                if len(supersets) == 1:
+                    best = supersets[0]
 
         if best is not None:
             best["claimed"] = True
             best["identity"] = identity
+            best_labels = best["labels"]
+            assert isinstance(best_labels, dict)
+            for name, value in candidate_labels.items():
+                best_labels.setdefault(name, value)
             return str(best["uuid"]), int(best["index"])
 
         if kind == "text":
