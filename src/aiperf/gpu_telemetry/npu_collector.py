@@ -85,34 +85,56 @@ def _finite_float(value: object) -> float | None:
 def _resolve_identities(
     labels_list: list[dict[str, str]], chip_index: int
 ) -> list[str]:
-    """Resolve one identity per sample for a ``(node, chip_id)`` group.
+    """Resolve one stable identity per sample for a ``(node, chip_id)`` group.
 
-    A chip can appear in several metric families whose label sets differ (for
-    example, power carries an extra ``vdie_id``). If no identity label has more
-    than one value in the group, all rows describe one chip and must merge; only
-    when a label actually distinguishes multiple chips do we split by it.
+    Identity labels are considered from most specific (``vdie_id``) to least
+    specific (``device_id``). If a label has multiple distinct values, it is a
+    discriminator for multiple chips sharing one node-local id. If no label has
+    multiple values, the rows describe one chip and are merged under the most
+    specific value present anywhere in the group; this keeps rows whose label
+    sets differ (one carries an extra ``vdie_id``) on the same chip.
     """
+    values_by_label: dict[str, set[str]] = {}
     for name in _IDENTITY_LABELS:
         values = {labels.get(name) for labels in labels_list if labels.get(name)}
-        if len(values) > 1:
-            return [
-                labels.get(name) or f"NPU-{chip_index}" for labels in labels_list
+        if values:
+            values_by_label[name] = values
+
+    discriminators = [
+        name for name, values in values_by_label.items() if len(values) > 1
+    ]
+    if discriminators:
+        discriminator = next(
+            name for name in reversed(_IDENTITY_LABELS) if name in discriminators
+        )
+        resolved: list[str] = []
+        for row_index, labels in enumerate(labels_list):
+            value = labels.get(discriminator)
+            if value:
+                resolved.append(value)
+                continue
+            present = [
+                f"{name}={labels[name]}"
+                for name in reversed(_IDENTITY_LABELS)
+                if labels.get(name)
             ]
-    canonical = next(
-        (
-            labels[name]
-            for labels in labels_list
-            for name in _IDENTITY_LABELS
-            if labels.get(name)
-        ),
-        None,
-    )
+            # A row that omits the discriminator but carries another identity
+            # label must not collapse with other rows into one synthetic chip.
+            resolved.append(";".join(present) or f"NPU-{chip_index}-{row_index}")
+        return resolved
+
+    canonical = None
+    for name in reversed(_IDENTITY_LABELS):
+        if name in values_by_label:
+            canonical = next(iter(values_by_label[name]))
+            break
     return [canonical or f"NPU-{chip_index}"] * len(labels_list)
 
 
 def _stable_gpu_index(
-    index_by_key: dict[tuple[str | None, str], int],
+    index_by_key: dict[tuple[str | None, int, str], int],
     node: str | None,
+    chip_id: int,
     identity: str,
     base_index: int,
 ) -> int:
@@ -123,7 +145,7 @@ def _stable_gpu_index(
     which subset of chips arrived in this scrape or on scrape order; otherwise
     TelemetryHierarchy can merge two devices under one gpu_N summary.
     """
-    key = (node, identity)
+    key = (node, chip_id, identity)
     existing = index_by_key.get(key)
     if existing is not None:
         return existing
@@ -253,7 +275,13 @@ def _text_gpu_metadata(
     hostname: str | None,
     identity: str,
 ) -> GpuMetadata:
-    gpu_uuid = f"{hostname}/{identity}" if hostname else identity
+    fallback = identity == f"NPU-{chip_index}"
+    if fallback:
+        gpu_uuid = f"{hostname}/{identity}" if hostname else identity
+    elif hostname:
+        gpu_uuid = f"{hostname}/{chip_index}/{identity}"
+    else:
+        gpu_uuid = f"{chip_index}/{identity}"
     return GpuMetadata(
         gpu_index=gpu_index,
         gpu_uuid=gpu_uuid,
@@ -273,9 +301,10 @@ def _query_gpu_metadata(
     chip_id: int,
     identity: str,
 ) -> GpuMetadata:
-    gpu_uuid = (
-        f"{node}/{raw_index}" if identity == f"NPU-{chip_id}" else f"{node}/{identity}"
-    )
+    if identity == f"NPU-{chip_id}":
+        gpu_uuid = f"{node}/{raw_index}"
+    else:
+        gpu_uuid = f"{node}/{chip_id}/{identity}"
     return GpuMetadata(
         gpu_index=chip_index,
         gpu_uuid=gpu_uuid,
@@ -353,7 +382,7 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
         collector_id: str = "npu_telemetry_collector",
     ) -> None:
         self._query_mode = _is_prometheus_query_url(npu_url)
-        self._gpu_index_by_key: dict[tuple[str | None, str], int] = {}
+        self._gpu_index_by_key: dict[tuple[str | None, int, str], int] = {}
         if self._query_mode:
             npu_url, url_interval = _build_query_url(npu_url)
             if url_interval is not None:
@@ -463,7 +492,11 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                 key = (hostname, chip_index, identity)
                 if key not in metadata:
                     gpu_index = _stable_gpu_index(
-                        self._gpu_index_by_key, hostname, identity, base_index
+                        self._gpu_index_by_key,
+                        hostname,
+                        chip_index,
+                        identity,
+                        base_index,
                     )
                     metadata[key] = _text_gpu_metadata(
                         labels,
@@ -543,7 +576,7 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                 key = (base_index, identity)
                 if key not in metadata:
                     gpu_index = _stable_gpu_index(
-                        self._gpu_index_by_key, node, identity, base_index
+                        self._gpu_index_by_key, node, chip_id, identity, base_index
                     )
                     metadata[key] = _query_gpu_metadata(
                         metric,

@@ -35,8 +35,8 @@ def test_parse_metrics_to_records() -> None:
     assert len(records) == 2
     assert [record.gpu_index for record in records] == [0, 1]
     assert [record.gpu_uuid for record in records] == [
-        "0000:01:00.0",
-        "0000:02:00.0",
+        "0/0000:01:00.0",
+        "1/0000:02:00.0",
     ]
     assert all(record.platform == ASCEND_GPU_TELEMETRY_PLATFORM for record in records)
     assert all(record.gpu_model_name == "950DT" for record in records)
@@ -54,7 +54,7 @@ npu_chip_info_power{id="1",device_id="dev1"} 1200.0
     records = _collector()._parse_metrics_to_records(text)
 
     assert len(records) == 1
-    assert records[0].gpu_uuid == "dev1"
+    assert records[0].gpu_uuid == "1/dev1"
 
 
 def test_non_finite_power_is_skipped() -> None:
@@ -66,7 +66,7 @@ npu_chip_info_power{id="1",device_id="dev1"} 1200.0
     records = _collector()._parse_metrics_to_records(text)
 
     assert len(records) == 1
-    assert records[0].gpu_uuid == "dev1"
+    assert records[0].gpu_uuid == "1/dev1"
 
 
 def test_chip_id_label_variant() -> None:
@@ -76,7 +76,7 @@ def test_chip_id_label_variant() -> None:
 
     assert len(records) == 1
     assert records[0].gpu_index == 3
-    assert records[0].gpu_uuid == "SN-3"
+    assert records[0].gpu_uuid == "3/SN-3"
 
 
 def test_empty_body() -> None:
@@ -94,8 +94,8 @@ npu_chip_info_power{id="0",hostname="node2",device_id="dev1"} 200.0
     assert len(records) == 2
     assert [record.gpu_index for record in records] == [0, 1000]
     assert [record.gpu_uuid for record in records] == [
-        "node1/dev0",
-        "node2/dev1",
+        "node1/0/dev0",
+        "node2/0/dev1",
     ]
     assert [record.hostname for record in records] == ["node1", "node2"]
 
@@ -297,7 +297,7 @@ npu_chip_info_power{id="0",vdie_id="die1"} 200.0
     records = _collector()._parse_metrics_to_records(text)
 
     assert len(records) == 2
-    assert {record.gpu_uuid for record in records} == {"die0", "die1"}
+    assert {record.gpu_uuid for record in records} == {"0/die0", "0/die1"}
     assert {record.gpu_index for record in records} == {0, 1}
 
 
@@ -337,9 +337,9 @@ npu_chip_info_power{id="0",vdie_id="die1"} 201.0
     r3 = collector._parse_metrics_to_records(third)
 
     index_by_uuid = {record.gpu_uuid: record.gpu_index for record in r2}
-    assert r1[0].gpu_index == index_by_uuid["die1"]
-    assert r3[0].gpu_index == index_by_uuid["die1"]
-    assert r1[0].gpu_index != index_by_uuid["die0"]
+    assert r1[0].gpu_index == index_by_uuid["0/die1"]
+    assert r3[0].gpu_index == index_by_uuid["0/die1"]
+    assert r1[0].gpu_index != index_by_uuid["0/die0"]
 
 
 def test_extra_identity_label_does_not_split_chip_metrics() -> None:
@@ -352,7 +352,7 @@ npu_chip_info_utilization{id="0",vdie_id="die0"} 88.0
     records = _collector()._parse_metrics_to_records(text)
 
     assert len(records) == 1
-    assert records[0].gpu_uuid == "dev0"
+    assert records[0].gpu_uuid == "0/die0"
     assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
     assert records[0].telemetry_data.ascend_temperature == pytest.approx(45.0)
     assert records[0].telemetry_data.ascend_aicore_utilization == pytest.approx(88.0)
@@ -369,6 +369,36 @@ def test_query_extra_identity_label_does_not_split_chip_metrics() -> None:
     records = _query_collector()._parse_query_to_records(payload)
 
     assert len(records) == 1
-    assert records[0].gpu_uuid == "node1/dev0"
+    assert records[0].gpu_uuid == "node1/0/die0"
     assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
     assert records[0].telemetry_data.ascend_temperature == pytest.approx(45.0)
+
+
+def test_identity_choice_is_order_independent() -> None:
+    forward = """\
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0
+npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
+"""
+    reverse = """\
+npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 100.0
+"""
+    collector = _collector()
+
+    first = collector._parse_metrics_to_records(forward)
+    second = _collector()._parse_metrics_to_records(reverse)
+
+    assert first[0].gpu_uuid == second[0].gpu_uuid
+
+
+def test_same_identity_on_different_chip_ids_stays_distinct() -> None:
+    text = """\
+npu_chip_info_power{id="0",device_id="shared"} 100.0
+npu_chip_info_power{id="1",device_id="shared"} 200.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    assert len(records) == 2
+    assert {record.gpu_uuid for record in records} == {"0/shared", "1/shared"}
+    assert {record.gpu_index for record in records} == {0, 1}
