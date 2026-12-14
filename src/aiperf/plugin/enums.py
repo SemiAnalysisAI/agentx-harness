@@ -111,7 +111,7 @@ DataExporterType = plugins.create_enum(PluginType.DATA_EXPORTER, "DataExporterTy
 
 ConsoleExporterTypeStr: TypeAlias = str
 ConsoleExporterType = plugins.create_enum(PluginType.CONSOLE_EXPORTER, "ConsoleExporterType", module=__name__)
-"""Dynamic enum for console exporter. Example: ConsoleExporterType.ACCURACY, ConsoleExporterType.METRICS, ConsoleExporterType.USAGE_DISCREPANCY_WARNING"""
+"""Dynamic enum for console exporter. Example: ConsoleExporterType.ACCURACY, ConsoleExporterType.OSL_MISMATCH_WARNING, ConsoleExporterType.USAGE_DISCREPANCY_WARNING"""
 
 UITypeStr: TypeAlias = str
 UIType = plugins.create_enum(PluginType.UI, "UIType", module=__name__)
@@ -147,7 +147,7 @@ PlotType = plugins.create_enum(PluginType.PLOT, "PlotType", module=__name__)
 
 GPUTelemetryCollectorTypeStr: TypeAlias = str
 GPUTelemetryCollectorType = plugins.create_enum(PluginType.GPU_TELEMETRY_COLLECTOR, "GPUTelemetryCollectorType", module=__name__)
-"""Dynamic enum for gpu telemetry collector. Example: GPUTelemetryCollectorType.AMDSMI, GPUTelemetryCollectorType.DCGM, GPUTelemetryCollectorType.PYNVML"""
+"""Dynamic enum for gpu telemetry collector. Example: GPUTelemetryCollectorType.AMDSMI, GPUTelemetryCollectorType.NPU, GPUTelemetryCollectorType.PYNVML"""
 
 SearchRecipeTypeStr: TypeAlias = str
 SearchRecipeType = plugins.create_enum(PluginType.SEARCH_RECIPE, "SearchRecipeType", module=__name__)
