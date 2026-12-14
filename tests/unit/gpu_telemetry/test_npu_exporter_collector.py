@@ -352,7 +352,7 @@ npu_chip_info_utilization{id="0",vdie_id="die0"} 88.0
     records = _collector()._parse_metrics_to_records(text)
 
     assert len(records) == 1
-    assert records[0].gpu_uuid == "0/die0"
+    assert records[0].gpu_uuid == "NPU-0"
     assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
     assert records[0].telemetry_data.ascend_temperature == pytest.approx(45.0)
     assert records[0].telemetry_data.ascend_aicore_utilization == pytest.approx(88.0)
@@ -369,7 +369,7 @@ def test_query_extra_identity_label_does_not_split_chip_metrics() -> None:
     records = _query_collector()._parse_query_to_records(payload)
 
     assert len(records) == 1
-    assert records[0].gpu_uuid == "node1/0/die0"
+    assert records[0].gpu_uuid == "node1/0/dev0"
     assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
     assert records[0].telemetry_data.ascend_temperature == pytest.approx(45.0)
 
@@ -402,3 +402,17 @@ npu_chip_info_power{id="1",device_id="shared"} 200.0
     assert len(records) == 2
     assert {record.gpu_uuid for record in records} == {"0/shared", "1/shared"}
     assert {record.gpu_index for record in records} == {0, 1}
+
+
+def test_optional_identity_label_does_not_change_identity_across_scrapes() -> None:
+    collector = _collector()
+    first = 'npu_chip_info_power{id="0",device_id="dev0"} 100.0\n'
+    second = """\
+npu_chip_info_power{id="0",device_id="dev0",vdie_id="die0"} 101.0
+npu_chip_info_temperature{id="0",device_id="dev0"} 45.0
+"""
+
+    r1 = collector._parse_metrics_to_records(first)
+    r2 = collector._parse_metrics_to_records(second)
+
+    assert r1[0].gpu_uuid == r2[0].gpu_uuid

@@ -87,48 +87,25 @@ def _resolve_identities(
 ) -> list[str]:
     """Resolve one stable identity per sample for a ``(node, chip_id)`` group.
 
-    Identity labels are considered from most specific (``vdie_id``) to least
-    specific (``device_id``). If a label has multiple distinct values, it is a
-    discriminator for multiple chips sharing one node-local id. If no label has
-    multiple values, the rows describe one chip and are merged under the most
-    specific value present anywhere in the group; this keeps rows whose label
-    sets differ (one carries an extra ``vdie_id``) on the same chip.
+    Only an identity label present on *every* row of the group is allowed to
+    define the chip key. An optional metric that carries an extra ``vdie_id``
+    must not change the identity, and missing labels must not split a chip's
+    power/temperature/utilization records. If a label is common to all rows,
+    the most specific such label is used; it is also the discriminator when it
+    has multiple values for chips sharing one node-local id.
     """
-    values_by_label: dict[str, set[str]] = {}
-    for name in _IDENTITY_LABELS:
-        values = {labels.get(name) for labels in labels_list if labels.get(name)}
-        if values:
-            values_by_label[name] = values
-
-    discriminators = [
-        name for name, values in values_by_label.items() if len(values) > 1
+    common = [
+        name for name in _IDENTITY_LABELS
+        if all(labels.get(name) for labels in labels_list)
     ]
-    if discriminators:
-        discriminator = next(
-            name for name in reversed(_IDENTITY_LABELS) if name in discriminators
-        )
-        resolved: list[str] = []
-        for row_index, labels in enumerate(labels_list):
-            value = labels.get(discriminator)
-            if value:
-                resolved.append(value)
-                continue
-            present = [
-                f"{name}={labels[name]}"
-                for name in reversed(_IDENTITY_LABELS)
-                if labels.get(name)
-            ]
-            # A row that omits the discriminator but carries another identity
-            # label must not collapse with other rows into one synthetic chip.
-            resolved.append(";".join(present) or f"NPU-{chip_index}-{row_index}")
-        return resolved
-
-    canonical = None
+    chosen = None
     for name in reversed(_IDENTITY_LABELS):
-        if name in values_by_label:
-            canonical = next(iter(values_by_label[name]))
+        if name in common:
+            chosen = name
             break
-    return [canonical or f"NPU-{chip_index}"] * len(labels_list)
+    if chosen is None:
+        return [f"NPU-{chip_index}"] * len(labels_list)
+    return [labels.get(chosen) or f"NPU-{chip_index}" for labels in labels_list]
 
 
 def _stable_gpu_index(
