@@ -423,28 +423,31 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                 continue
             entry_labels = entry["labels"]
             assert isinstance(entry_labels, dict)
-            if any(
-                name in entry_labels and entry_labels[name] != value
-                for name, value in candidate_labels.items()
-            ):
-                continue
-            overlap = sum(
-                1 for name, value in candidate_labels.items()
-                if entry_labels.get(name) == value
-            )
-            same_identity = entry["identity"] == identity
-            if overlap == 0 and not same_identity:
-                continue
-            score = overlap * 10 + (1 if same_identity else 0)
+            if candidate_labels:
+                # A candidate must carry every identity label the persistent
+                # chip already knows; a partial row cannot steal the UUID of a
+                # more specifically identified sibling.
+                if not entry_labels:
+                    continue
+                if any(
+                    candidate_labels.get(name) != value
+                    for name, value in entry_labels.items()
+                ):
+                    continue
+                overlap = len(entry_labels)
+            else:
+                # Only label-less exporters may match by the synthetic
+                # fallback token; label namespaces are not comparable.
+                if entry_labels or entry["identity"] != identity:
+                    continue
+                overlap = 0
+            score = overlap * 10
             if score > best_score:
                 best, best_score = entry, score
 
         if best is not None:
             best["claimed"] = True
-            best_labels = best["labels"]
-            assert isinstance(best_labels, dict)
-            for name, value in candidate_labels.items():
-                best_labels.setdefault(name, value)
+            best["identity"] = identity
             return str(best["uuid"]), int(best["index"])
 
         if kind == "text":

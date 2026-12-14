@@ -484,3 +484,39 @@ npu_chip_info_power{id="0",device_id="dev0",vdie_id="die1"} 200.0
         101.0,
         200.0,
     }
+
+
+def test_partial_row_does_not_steal_existing_chip_uuid() -> None:
+    collector = _collector()
+    first = """\
+npu_chip_info_power{id="0",vdie_id="die0",device_id="dev0"} 100.0
+npu_chip_info_power{id="0",vdie_id="die1",device_id="dev1"} 200.0
+"""
+    partial = 'npu_chip_info_temperature{id="0",device_id="dev0"} 45.0\n'
+
+    power_before = collector._parse_metrics_to_records(first)
+    after = collector._parse_metrics_to_records(partial)
+
+    power_after = [
+        r for r in after if r.telemetry_data.ascend_power is not None
+    ]
+    assert power_after == []
+    assert {r.gpu_uuid for r in power_before} == {"0/die0", "0/die1"}
+    assert all(
+        r.telemetry_data.ascend_temperature is None
+        for r in power_before
+    )
+    assert "0/die0" not in {r.gpu_uuid for r in after}
+    assert "0/die1" not in {r.gpu_uuid for r in after}
+
+
+def test_identity_text_in_different_label_namespaces_does_not_match() -> None:
+    collector = _collector()
+    vdie = 'npu_chip_info_power{id="0",vdie_id="same"} 100.0\n'
+    device = 'npu_chip_info_power{id="0",device_id="same"} 200.0\n'
+
+    first = collector._parse_metrics_to_records(vdie)
+    second = collector._parse_metrics_to_records(device)
+
+    assert first[0].gpu_uuid != second[0].gpu_uuid
+    assert second[0].telemetry_data.ascend_power == pytest.approx(200.0)
