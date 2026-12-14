@@ -139,8 +139,7 @@ class TelemetryMetrics(AIPerfBaseModel):
         "indicator is active, 0.0 otherwise)",
     )
 
-    # Ascend NPU telemetry (collected by the npu-exporter and npu-smi
-    # collectors).
+    # Ascend NPU telemetry (collected by the npu-exporter collector).
     # ``ascend_power`` is instantaneous chip power in W;
     # ``ascend_energy_consumption`` is optional because many drivers expose no
     # cumulative energy counter, in which case the energy analyzer integrates

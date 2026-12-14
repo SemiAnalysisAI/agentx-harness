@@ -104,12 +104,18 @@ class GPUTelemetryManager(BaselineCollectorMixin, BaseComponentService):
 
         valid_endpoints = [self._normalize_dcgm_url(url) for url in user_endpoints]
 
-        # Store user-provided endpoints separately for display filtering (excluding auto-inserted defaults)
-        self._user_provided_endpoints = [
-            ep
-            for ep in valid_endpoints
-            if ep not in Environment.GPU.DEFAULT_DCGM_ENDPOINTS
-        ]
+        # Store user-provided endpoints separately for display filtering.
+        # DCGM's auto-inserted localhost defaults are excluded from the user
+        # list; for every other collector a URL that happens to equal a DCGM
+        # default is still a legitimate, explicitly configured exporter.
+        if self._collector_type == GPUTelemetryCollectorType.DCGM:
+            self._user_provided_endpoints = [
+                ep
+                for ep in valid_endpoints
+                if ep not in Environment.GPU.DEFAULT_DCGM_ENDPOINTS
+            ]
+        else:
+            self._user_provided_endpoints = list(valid_endpoints)
 
         # DCGM has well-known localhost defaults; every other remote exporter
         # must be declared explicitly. Avoid scraping DCGM defaults with an

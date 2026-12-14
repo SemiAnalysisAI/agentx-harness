@@ -45,7 +45,7 @@ class ConsoleAscendPowerEfficiencyExporter(ConsoleMetricsExporter):
     Ascend-side counterpart to `ConsoleNvidiaPowerEfficiencyExporter` and
     `ConsoleAmdPowerEfficiencyExporter`. Renders the `ascend_*` efficiency
     totals computed from `ascend_power` / `ascend_energy_consumption`
-    (npu-smi collector). Omitted entirely when no Ascend NPU reported.
+    (npu-exporter collector). Omitted entirely when no Ascend NPU reported.
     """
 
     title = "GPU Power Efficiency (Ascend)"

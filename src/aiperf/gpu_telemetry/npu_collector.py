@@ -4,10 +4,8 @@
 """Prometheus-based Ascend NPU telemetry collector.
 
 Scrapes an NPU exporter (for example ``npu-exporter`` on port 8082) and maps
-Ascend chip metrics onto ``TelemetryRecord`` fields. The exporter is the same
-Prometheus contract srt-slurm consumes through its ``kind: custom`` GPU
-exporter configuration, so any exporter exposing the standard metric names
-works without code changes.
+Ascend chip metrics onto ``TelemetryRecord`` fields. Any exporter exposing
+the standard metric names works without code changes.
 
 The collector also accepts a Prometheus query endpoint (``/api/v1/query``).
 That mode is useful when the exporter is only reachable through a central
@@ -59,7 +57,7 @@ __all__ = ["NpuTelemetryCollector"]
 
 # Label names observed across npu-exporter versions. The first match wins.
 _INDEX_LABELS = ("id", "chip_id", "npu_id", "gpu")
-_IDENTITY_LABELS = ("device_id", "uuid", "serial_number", "serial")
+_IDENTITY_LABELS = ("device_id", "uuid", "serial_number", "serial", "vdie_id")
 _MODEL_LABELS = ("model_name", "modelName", "chip_name")
 _HOSTNAME_LABELS = ("hostname", "Hostname", "kubernetes_node", "node")
 _DEVICE_LABELS = ("device",)
@@ -82,6 +80,22 @@ def _finite_float(value: object) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return parsed if math.isfinite(parsed) else None
+
+
+def _identity_name(labels: dict[str, str], chip_index: int) -> str:
+    """Return a stable per-chip identity, falling back to the chip index."""
+    return _first_label(labels, _IDENTITY_LABELS) or f"NPU-{chip_index}"
+
+
+def _value_in_range(field_name: str, value: float) -> bool:
+    """Reject only out-of-range Ascend fields instead of aborting a whole scrape."""
+    if field_name == "ascend_power":
+        return value >= 0.0
+    if field_name == "ascend_temperature":
+        return value >= -273.15
+    if field_name == "ascend_aicore_utilization":
+        return 0.0 <= value <= 100.0
+    return True
 
 
 def _is_prometheus_query_url(url: str) -> bool:
@@ -171,6 +185,8 @@ def _parse_text_sample(sample: Any) -> tuple[str, int] | None:
         return None
     if not math.isfinite(sample.value):
         return None
+    if not _value_in_range(field_name, sample.value):
+        return None
     raw_index = _first_label(sample.labels, _INDEX_LABELS)
     if raw_index is None:
         return None
@@ -188,7 +204,7 @@ def _text_gpu_metadata(
     chip_index: int,
     hostname: str | None,
 ) -> GpuMetadata:
-    identity = _first_label(labels, _IDENTITY_LABELS) or f"NPU-{chip_index}"
+    identity = _identity_name(labels, chip_index)
     if hostname:
         identity = f"{hostname}/{identity}"
     return GpuMetadata(
@@ -208,9 +224,13 @@ def _query_gpu_metadata(
     raw_index: str,
     chip_index: int,
 ) -> GpuMetadata:
+    identity = f"{node}/{raw_index}"
+    vdie = _first_label(metric, ("vdie_id",))
+    if vdie:
+        identity = f"{identity}/{vdie}"
     return GpuMetadata(
         gpu_index=chip_index,
-        gpu_uuid=f"{node}/{raw_index}",
+        gpu_uuid=identity,
         gpu_model_name=_first_label(metric, _MODEL_LABELS) or "Ascend NPU",
         device=f"npu{chip_index}",
         hostname=node,
@@ -258,9 +278,10 @@ def _parse_query_value(item: object) -> tuple[float, float] | None:
 
 def _ingest_query_item(
     item: object,
-    samples: dict[int, dict[str, float]],
-    metadata: dict[int, GpuMetadata],
+    samples: dict[tuple[int, str], dict[str, float]],
+    metadata: dict[tuple[int, str], GpuMetadata],
     node_order: dict[str, int],
+    used_indices: set[int],
 ) -> float | None:
     """Merge one Prometheus vector item into the per-chip sample maps."""
     parsed_metric = _parse_query_metric(item)
@@ -271,18 +292,26 @@ def _ingest_query_item(
         return None
     field_name, metric, chip_id, raw_index, node_label = parsed_metric
     raw_value, source_ts = parsed_value
+    if not _value_in_range(field_name, raw_value):
+        return source_ts
     node = node_label or "unknown"
     if node not in node_order:
         node_order[node] = len(node_order)
-    chip_index = node_order[node] * 1000 + chip_id
-    if chip_index not in metadata:
-        metadata[chip_index] = _query_gpu_metadata(
+    base_index = node_order[node] * 1000 + chip_id
+    identity = _identity_name(metric, chip_id)
+    key = (base_index, identity)
+    if key not in metadata:
+        gpu_index = base_index
+        while gpu_index in used_indices:
+            gpu_index += 1
+        used_indices.add(gpu_index)
+        metadata[key] = _query_gpu_metadata(
             metric,
             node=node,
             raw_index=raw_index,
-            chip_index=chip_index,
+            chip_index=gpu_index,
         )
-    samples.setdefault(chip_index, {})[field_name] = raw_value
+    samples.setdefault(key, {})[field_name] = raw_value
     return source_ts
 
 
@@ -368,12 +397,10 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
 
     async def _collect_and_process_metrics(self) -> None:
         fetch_result = await self._fetch_metrics_text()
-        # The /metrics path can safely skip unchanged text. Query mode must
-        # re-emit a duplicate because the Prometheus source may update slower
-        # than the profiling window; otherwise a short run has no in-window
-        # power samples at all and energy integration is unavailable.
-        if fetch_result.is_duplicate and not self._query_mode:
-            return
+        # Emit a record even when the exporter body is byte-identical to the
+        # previous scrape. Ascend power is integrated from gauge samples over
+        # the profiling window, and an idle/steady card can otherwise have no
+        # in-window samples at all.
         if self._query_mode:
             records = self._parse_query_to_records(fetch_result.text or "")
         else:
@@ -393,9 +420,10 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             return []
 
         timestamp_ns = time.time_ns()
-        samples: dict[tuple[str | None, int], dict[str, float]] = {}
-        metadata: dict[tuple[str | None, int], GpuMetadata] = {}
+        samples: dict[tuple[str | None, int, str], dict[str, float]] = {}
+        metadata: dict[tuple[str | None, int, str], GpuMetadata] = {}
         node_order: dict[str | None, int] = {}
+        used_indices: set[int] = set()
 
         try:
             for family in text_string_to_metric_families(metrics_data):
@@ -405,15 +433,20 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
                         continue
                     field_name, chip_index = parsed
                     hostname = _first_label(sample.labels, _HOSTNAME_LABELS)
+                    identity = _identity_name(sample.labels, chip_index)
                     if hostname not in node_order:
                         node_order[hostname] = len(node_order)
-                    gpu_index = (
+                    base_index = (
                         node_order[hostname] * 1000 + chip_index
                         if hostname
                         else chip_index
                     )
-                    key = (hostname, chip_index)
+                    key = (hostname, chip_index, identity)
                     if key not in metadata:
+                        gpu_index = base_index
+                        while gpu_index in used_indices:
+                            gpu_index += 1
+                        used_indices.add(gpu_index)
                         metadata[key] = _text_gpu_metadata(
                             sample.labels,
                             gpu_index=gpu_index,
@@ -463,24 +496,23 @@ class NpuTelemetryCollector(BaseMetricsCollectorMixin[TelemetryRecord]):
             return []
 
         timestamp_ns = time.time_ns()
-        samples: dict[int, dict[str, float]] = {}
-        metadata: dict[int, GpuMetadata] = {}
+        samples: dict[tuple[int, str], dict[str, float]] = {}
+        metadata: dict[tuple[int, str], GpuMetadata] = {}
         node_order: dict[str, int] = {}
+        used_indices: set[int] = set()
 
         for item in result:
-            source_ts = _ingest_query_item(item, samples, metadata, node_order)
-            if source_ts is not None and source_ts > 0:
-                timestamp_ns = max(timestamp_ns, int(source_ts * 1e9))
+            _ingest_query_item(item, samples, metadata, node_order, used_indices)
 
         records: list[TelemetryRecord] = []
-        for chip_index, metrics in samples.items():
+        for key, metrics in samples.items():
             if "ascend_power" not in metrics:
                 continue
             records.append(
                 TelemetryRecord(
                     timestamp_ns=timestamp_ns,
                     telemetry_source_url=self._display_url,
-                    **metadata[chip_index].model_dump(),
+                    **metadata[key].model_dump(),
                     telemetry_data=TelemetryMetrics(**metrics),
                 )
             )

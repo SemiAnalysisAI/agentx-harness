@@ -254,3 +254,48 @@ def test_query_credentials_are_redacted_from_source_url() -> None:
     assert records
     assert "alice" not in records[0].telemetry_source_url
     assert "secret" not in records[0].telemetry_source_url
+
+
+@pytest.mark.asyncio
+async def test_metrics_mode_reemits_duplicate_response(monkeypatch) -> None:
+    collector = NpuTelemetryCollector("http://node1:8082/metrics")
+    records = []
+
+    async def on_records(batch, collector_id: str) -> None:
+        records.extend(batch)
+
+    async def fetch_duplicate():
+        return SimpleNamespace(text=METRICS, is_duplicate=True)
+
+    collector._record_callback = on_records
+    monkeypatch.setattr(collector, "_fetch_metrics_text", fetch_duplicate)
+
+    await collector._collect_and_process_metrics()
+
+    assert len(records) == 2
+
+
+def test_invalid_optional_field_does_not_drop_valid_power() -> None:
+    text = """\
+npu_chip_info_power{id="0",device_id="dev0"} 100.0
+npu_chip_info_utilization{id="0",device_id="dev0"} 150.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    assert len(records) == 1
+    assert records[0].telemetry_data.ascend_power == pytest.approx(100.0)
+    assert records[0].telemetry_data.ascend_aicore_utilization is None
+
+
+def test_shared_npu_id_uses_vdie_identity() -> None:
+    text = """\
+npu_chip_info_power{id="0",vdie_id="die0"} 100.0
+npu_chip_info_power{id="0",vdie_id="die1"} 200.0
+"""
+
+    records = _collector()._parse_metrics_to_records(text)
+
+    assert len(records) == 2
+    assert {record.gpu_uuid for record in records} == {"die0", "die1"}
+    assert {record.gpu_index for record in records} == {0, 1}

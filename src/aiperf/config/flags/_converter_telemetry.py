@@ -41,7 +41,7 @@ def _collector_keywords() -> dict[str, Any]:
     """CLI keyword (plugin name, lowercased) -> ``GPUTelemetryCollectorType``.
 
     Every registered ``gpu_telemetry_collector`` plugin is a valid keyword, so
-    both local collectors (``pynvml``, ``amdsmi``, ``npusmi``) and remote
+    both local collectors (``pynvml``, ``amdsmi``) and remote
     exporter collectors (``npu``) can be selected without editing this module.
     """
     from aiperf.plugin.enums import GPUTelemetryCollectorType

@@ -19,9 +19,6 @@ PYNVML_SOURCE_IDENTIFIER = "pynvml://localhost"
 # Source identifier for amdsmi collector (used in TelemetryRecord.telemetry_source_url field)
 AMDSMI_SOURCE_IDENTIFIER = "amdsmi://localhost"
 
-# Source identifier for the Ascend NPU collector (npu-smi).
-NPU_SOURCE_IDENTIFIER = "npu://localhost"
-
 NVIDIA_GPU_TELEMETRY_PLATFORM = "nvidia"
 AMD_GPU_TELEMETRY_PLATFORM = "amd"
 ASCEND_GPU_TELEMETRY_PLATFORM = "ascend"
@@ -42,8 +39,8 @@ NVIDIA_ENERGY_CONSUMPTION_FIELD = "nvidia_energy_consumption"
 AMD_POWER_FIELD = "amd_power"
 AMD_ENERGY_CONSUMPTION_FIELD = "amd_energy_consumption"
 
-# Canonical Ascend NPU telemetry field names. Both the NPU exporter and
-# ``npu-smi`` report instantaneous chip power in W but (unlike NVML/DCGM) do not
+# Canonical Ascend NPU telemetry field names. The NPU exporter reports
+# instantaneous chip power in W and, unlike NVML/DCGM, may not expose
 # expose a cumulative energy counter on all driver versions, so energy is
 # derived by power integration when ``ascend_energy_consumption`` is absent.
 ASCEND_POWER_FIELD = "ascend_power"
@@ -151,7 +148,7 @@ GPU_TELEMETRY_METRICS_CONFIG: list[tuple[str, str, MetricUnitT]] = [
     ("AMD GPU Temperature", "amd_temperature", TemperatureMetricUnit.CELSIUS),
     ("AMD ECC Uncorrectable", "amd_ecc_uncorrectable", GenericMetricUnit.COUNT),
     ("AMD Throttle Status", "amd_throttle_status", GenericMetricUnit.COUNT),
-    # Ascend NPU telemetry (collected by the npu-exporter and npu-smi collectors).
+    # Ascend NPU telemetry (collected by the npu-exporter collector).
     ("Ascend NPU Chip Power", ASCEND_POWER_FIELD, PowerMetricUnit.WATT),
     (
         "Ascend NPU Energy Consumption",

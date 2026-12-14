@@ -1423,3 +1423,18 @@ def test_npu_collector_candidates_use_only_explicit_urls() -> None:
     assert len(candidates) == 1
     assert candidates[0].collector_type == GPUTelemetryCollectorType.NPU
     assert candidates[0].url == "http://node1:8082/metrics"
+
+
+def test_npu_collector_keeps_url_that_matches_a_dcgm_default() -> None:
+    cli_config = _create_cfg(
+        gpu_telemetry=["npu", "http://localhost:9400/metrics"]
+    )
+    manager = TestTelemetryManagerInitialization()._create_manager_with_mocked_base(
+        cli_config
+    )
+
+    assert manager._dcgm_endpoints == ["http://localhost:9400/metrics"]
+    candidates = manager._collector_candidates()
+    assert len(candidates) == 1
+    assert candidates[0].collector_type == GPUTelemetryCollectorType.NPU
+    assert candidates[0].url == "http://localhost:9400/metrics"
