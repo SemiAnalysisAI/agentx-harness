@@ -518,7 +518,7 @@ class TestResolveListBackendClass:
         with pytest.raises(ImportError) as excinfo:
             _resolve_list_backend_class()
 
-        assert 'pip install "aiperf[tdigest]"' in str(excinfo.value)
+        assert 'pip install "agentx-harness[tdigest]"' in str(excinfo.value)
         assert isinstance(excinfo.value.__cause__, ModuleNotFoundError)
         assert excinfo.value.__cause__.name == "crick"
 
@@ -534,7 +534,7 @@ class TestResolveListBackendClass:
 
         assert "tdigest" in extras, (
             "the ImportError in _resolve_list_backend_class tells the user to "
-            "install aiperf[tdigest]; that extra no longer exists"
+            "install agentx-harness[tdigest]; that extra no longer exists"
         )
 
     def test_a_different_missing_module_keeps_its_own_error(
@@ -547,7 +547,7 @@ class TestResolveListBackendClass:
             _resolve_list_backend_class()
 
         assert excinfo.value.name == "some_transitive_dep"
-        assert "aiperf[tdigest]" not in str(excinfo.value)
+        assert "agentx-harness[tdigest]" not in str(excinfo.value)
 
     def test_the_default_backend_never_reaches_crick(self, block_import) -> None:
         block_import("crick")

@@ -35,8 +35,12 @@ available for compatibility.
 
 Install in a dedicated virtual environment: this distribution includes the
 fork's `aiperf` Python package and should not be installed alongside the
-upstream `aiperf` distribution. On Linux ARM64, the `crick` dependency requires
-a C compiler to build.
+upstream `aiperf` distribution.
+
+The default `ragged` backend works without Crick. To use
+`AIPERF_METRICS_LIST_BACKEND=tdigest`, run `pip install "agentx-harness[tdigest]"`
+(or `uv sync --extra tdigest` from a checkout). On Linux ARM64, Crick 0.0.8
+requires a C compiler to build from source.
 
 The package name is `agentx-harness`; the command is `agentx`. Releases tagged
 `agentx-vX.Y.Z` publish version `X.Y.Z` automatically to PyPI.
