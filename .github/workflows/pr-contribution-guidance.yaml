@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: AgentX contribution guidance
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  welcome:
+    if: >-
+      github.repository == 'SemiAnalysisAI/agentx-harness' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.type != 'Bot' &&
+      !(github.event.pull_request.head.repo.full_name == github.repository &&
+        (startsWith(github.head_ref, 'sync/') || github.head_ref == 'fix/agentx-upstream-sync'))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: agentx-guidance-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Post guidance once
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const number = context.payload.pull_request.number;
+            const marker = '<!-- agentx-contribution-guidance -->';
+            const params = { ...context.repo, issue_number: number };
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: number
+            });
+            if (pr.draft || pr.state !== 'open') return;
+
+            for await (const { data } of github.paginate.iterator(
+              github.rest.issues.listComments, { ...params, per_page: 100 }
+            )) {
+              if (data.some(c => c.user?.login === 'github-actions[bot]' &&
+                  c.body?.startsWith(marker))) return;
+            }
+
+            await github.rest.issues.createComment({
+              ...params,
+              body: [
+                marker,
+                'Thanks for contributing to agentx-harness! We try to keep this fork in sync with [AIPerf](https://github.com/ai-dynamo/aiperf).',
+                '',
+                'For a general feature or improvement, please open a PR upstream in AIPerf. Once it merges upstream, we’ll bring it into this fork in a later release.',
+                '',
+                'If this PR fixes a critical bug specific to the AgentX scenario, we’ll review it here right away. We’ll send the fix upstream afterward.'
+              ].join('\n')
+            });
