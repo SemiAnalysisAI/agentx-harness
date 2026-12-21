@@ -58,6 +58,7 @@ def _store(
     osl: list[float],
     ttft_s: list[float] | None = None,
     isl: list[float] | None = None,
+    full_latency_s: list[float | None] | None = None,
 ) -> ColumnStore:
     """ColumnStore of per-request columns as the accumulator ingests them.
 
@@ -69,14 +70,19 @@ def _store(
     isl = isl if isl is not None else [100.0] * n
     store = ColumnStore(initial_capacity=max(n, 1))
     for idx in range(n):
+        record_metrics = {
+            "request_latency": latency_s[idx] * NANOS_PER_SECOND,
+            "output_sequence_length": osl[idx],
+            "time_to_first_token": ttft_s[idx] * NANOS_PER_SECOND,
+            "input_sequence_length": isl[idx],
+        }
+        if full_latency_s is not None and full_latency_s[idx] is not None:
+            record_metrics["full_response_request_latency"] = (
+                full_latency_s[idx] * NANOS_PER_SECOND
+            )
         store.ingest(
             idx=idx,
-            record_metrics={
-                "request_latency": latency_s[idx] * NANOS_PER_SECOND,
-                "output_sequence_length": osl[idx],
-                "time_to_first_token": ttft_s[idx] * NANOS_PER_SECOND,
-                "input_sequence_length": isl[idx],
-            },
+            record_metrics=record_metrics,
             start_ns=float(idx),
             end_ns=float(idx),
             generation_start_ns=None,
@@ -100,6 +106,20 @@ def test_inject_matches_inverse_of_ratio_percentile() -> None:
     assert results[P90].avg == pytest.approx(1.0 / np.percentile(ratio, 90))
     assert results[P75].avg == pytest.approx(1.0 / np.percentile(ratio, 75))
     assert results[P90].unit == "tokens/sec/user"
+
+
+def test_prefers_full_response_latency_when_recorded() -> None:
+    """A silent tail after the last content chunk is charged; a request without a
+    full-response latency falls back to request_latency."""
+    latency_s = [1.0, 2.0, 3.0]
+    full_latency_s = [1.0, 8.0, None]
+    osl = [100.0] * 3
+    results = _inject(
+        _store(latency_s=latency_s, osl=osl, full_latency_s=full_latency_s)
+    )
+
+    ratio = np.array([1.0, 8.0, 3.0]) / 100.0
+    assert results[P90].avg == pytest.approx(1.0 / np.percentile(ratio, 90))
 
 
 def test_golden_parity_with_inferencex_quantile() -> None:
