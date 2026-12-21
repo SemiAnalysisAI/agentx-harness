@@ -113,6 +113,7 @@ This document provides a comprehensive reference of all metrics available in AIP
     - [Total Error Input Sequence Length](#total-error-input-sequence-length)
   - [General Metrics](#general-metrics)
     - [Request Latency](#request-latency)
+    - [Full-Response Request Latency](#full-response-request-latency)
     - [Request Throughput](#request-throughput)
     - [Request Count](#request-count)
     - [Error Request Count](#error-request-count)
@@ -618,7 +619,8 @@ The rate at which a user receives output tokens **including** the prefill wait (
 **Formula:**
 ```python
 # per-request ratio, in seconds per output token
-ratio = request_latency_seconds / output_sequence_length
+# latency is full_response_request_latency when recorded, else request_latency
+ratio = latency_seconds / output_sequence_length
 # invert AFTER taking the percentile (slow-tail convention)
 e2e_normalized_interactivity_p90 = 1.0 / percentile(ratio, 90)
 e2e_normalized_interactivity_p75 = 1.0 / percentile(ratio, 75)
@@ -1855,7 +1857,28 @@ request_latency_ns = request.content_responses[-1].perf_ns - request.start_perf_
 **Notes:**
 - Includes network time, queuing, prompt processing, and content delivery through the final qualifying parsed response. With `--allow-empty-content`, a trailing explicit empty Kimi K3 content chunk extends Request Latency (and therefore Decode Duration).
 - It can be shorter than the HTTP lifecycle when a response parser suppresses generated content or terminal usage arrives later.
-- Use `http_req_duration` for the complete HTTP exchange and Full Decode Duration, Full-Response ITL, or Full-Response Output Token Throughput Per User for the post-TTFT interval through `request.end_perf_ns`.
+- Use Full-Response Request Latency for the latency through request completion and Full Decode Duration for its post-TTFT part.
+
+---
+
+### Full-Response Request Latency
+
+**Type:** [Record Metric](#record-metrics)
+
+Measures the client-observed time from request start until the HTTP response is
+fully consumed. Unlike Request Latency, it includes time after the last parsed
+content chunk, such as generation that a structured-output parser suppresses
+before the terminal usage response.
+
+**Formula:**
+```python
+full_response_request_latency_ns = request.end_perf_ns - request.start_perf_ns
+```
+
+**Notes:**
+- Equals `time_to_first_token + full_decode_duration`.
+- It requires an explicit request-end timestamp and at least one non-empty content response.
+- Existing profile exports can reconstruct it as `request_end_ns - request_start_ns`.
 
 ---
 

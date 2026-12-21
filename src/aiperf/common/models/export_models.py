@@ -309,6 +309,10 @@ class JsonExportData(AIPerfBaseModel):
     )
     request_throughput: JsonMetricResult | None = None
     request_latency: JsonMetricResult | None = None
+    full_response_request_latency: JsonMetricResult | None = Field(
+        default=None,
+        description="Client-observed latency from request start through full request completion.",
+    )
     request_count: JsonMetricResult | None = None
     time_to_first_token: JsonMetricResult | None = None
     time_to_second_token: JsonMetricResult | None = None
