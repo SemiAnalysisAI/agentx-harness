@@ -41,6 +41,40 @@ a C compiler to build.
 The package name is `agentx-harness`; the command is `agentx`. Releases tagged
 `agentx-vX.Y.Z` publish version `X.Y.Z` automatically to PyPI.
 
+## Versions and release lines
+
+This fork is the load generator behind the [InferenceX](https://inferencex.semianalysis.com) AgentX
+results. Those results are compared across hardware, serving engines and months of runs, so the
+harness has to behave the same way for every run in a comparison. Versions are organized around
+that.
+
+A minor version (1.0, 1.1) is a measurement line. Within a line, patch releases keep request
+scheduling, request content and order, and client metric collection the same, so results from two
+patch releases of one line are comparable. A patch release carries bug fixes, harness speedups that
+leave measurements alone, and new metrics added next to the existing ones. A fix that corrects a
+wrong measurement is called out in its release notes.
+
+A change that can move results starts the next minor version. That includes a change to
+scheduling, to what is sent, to how an existing metric is defined, and a large sync with upstream
+[ai-dynamo/aiperf](https://github.com/ai-dynamo/aiperf). Results from two minor versions are not
+assumed comparable. InferenceX keeps each model on the line it was first measured with and moves it
+only as a deliberate migration with a re-run.
+
+Branches:
+
+- `master` is the current line and the working branch. It follows upstream aiperf plus a small set
+  of fork commits, which each release's notes list.
+- `release/agentx-vX.Y` holds an older line, such as `release/agentx-v1.0`. It only receives
+  backports.
+
+To ship a change:
+
+1. Merge it to `master` through a pull request.
+2. If an older line needs it, cherry-pick the merged commit with `git cherry-pick -x` onto a branch
+   from `release/agentx-vX.Y` and open a pull request against that branch.
+3. Publish a GitHub release tagged `agentx-vX.Y.Z` on the head of the branch for that line. The tag
+   publishes `agentx-harness==X.Y.Z` to PyPI.
+
 ## Original README.md Below
 
 # AIPerf
