@@ -107,7 +107,7 @@ test = [
   "jsonschema>=4.0.0",
   "looptime>=0.5",
   "psutil~=7.0.0", # Test worker sizing and child-process cleanup; dev inherits test.
-  "filelock~=4.2.1", # Kubernetes fixture locks; Windows ARM installs test without dev.
+  "filelock>=4.2.1,<4.4.0", # Kubernetes fixture locks; Windows ARM installs test without dev.
   "pytest>=7.0.0",
   "pytest-asyncio",
   "pytest-cov",
