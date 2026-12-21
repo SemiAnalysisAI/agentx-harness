@@ -92,7 +92,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -182,7 +182,7 @@ dependencies = [
  "regex",
  "rmp-serde",
  "rustc-hash 2.1.3",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "serde",
  "serde_json",
@@ -269,7 +269,7 @@ dependencies = [
  "rayon",
  "rcgen",
  "rmp-serde",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -328,7 +328,7 @@ dependencies = [
  "rand 0.9.5",
  "rcgen",
  "reqwest",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -389,7 +389,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rusqlite",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pemfile",
  "serde",
  "serde_json",
@@ -454,7 +454,7 @@ dependencies = [
  "prost",
  "rcgen",
  "reqwest",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pemfile",
  "serde",
  "serde_json",
@@ -512,7 +512,7 @@ dependencies = [
  "rmp-serde",
  "rusqlite",
  "rustc-hash 2.1.3",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -537,7 +537,7 @@ dependencies = [
  "image",
  "libc",
  "rcgen",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "tempfile",
@@ -1303,7 +1303,7 @@ dependencies = [
  "hyper-util",
  "pin-project-lite",
  "rustls 0.21.12",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "rustls-pki-types",
  "tokio",
@@ -3556,7 +3556,7 @@ dependencies = [
  "hyper 1.11.1",
  "hyper-util",
  "log",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-native-certs",
  "tokio",
  "tokio-rustls 0.26.5",
@@ -4121,7 +4121,7 @@ dependencies = [
  "kube-core",
  "pem",
  "rand 0.8.8",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pemfile",
  "secrecy",
  "serde",
@@ -5660,7 +5660,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash 2.1.3",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "socket2 0.6.5",
  "thiserror 2.0.20",
  "tokio",
@@ -5681,7 +5681,7 @@ dependencies = [
  "rand_pcg 0.10.2",
  "ring",
  "rustc-hash 2.1.3",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "slab",
  "thiserror 2.0.20",
@@ -6055,7 +6055,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -6192,9 +6192,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.45"
+version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
+checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -6890,7 +6890,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.5",
  "windows-sys 0.61.2",
@@ -7153,7 +7153,7 @@ version = "0.26.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0c85f2c3ef0b1cd58b36682f4b17aaa995f0e5db534d85692b4903abce21f67"
 dependencies = [
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "tokio",
 ]
 
@@ -7176,7 +7176,7 @@ checksum = "7a9daff607c6d2bf6c16fd681ccb7eecc83e4e2cdc1ca067ffaadfca5de7f084"
 dependencies = [
  "futures-util",
  "log",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls 0.26.5",
@@ -7482,7 +7482,7 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.20",
@@ -7619,7 +7619,7 @@ dependencies = [
  "flate2",
  "log",
  "once_cell",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -7639,7 +7639,7 @@ dependencies = [
  "flate2",
  "log",
  "percent-encoding",
- "rustls 0.23.45",
+ "rustls 0.23.49",
  "rustls-pki-types",
  "serde",
  "serde_json",
