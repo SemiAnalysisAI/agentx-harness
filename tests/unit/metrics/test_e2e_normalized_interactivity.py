@@ -22,8 +22,11 @@ import pytest
 from pytest import param
 
 from aiperf.common.constants import NANOS_PER_SECOND
-from aiperf.common.enums import MetricFlags
+from aiperf.common.enums import CreditPhase, MetricFlags
 from aiperf.common.exceptions import NoMetricValue
+from aiperf.common.messages import MetricRecordsData
+from aiperf.common.models import MetricRecordMetadata
+from aiperf.metrics.accumulator import MetricsAccumulator
 from aiperf.metrics.column_store import ColumnStore
 from aiperf.metrics.e2e_normalized_interactivity_analyzer import (
     inject_e2e_normalized_interactivity_metrics,
@@ -33,6 +36,7 @@ from aiperf.metrics.types.e2e_normalized_interactivity_metrics import (
     E2ENormalizedInteractivityP75Metric,
     E2ENormalizedInteractivityP90Metric,
 )
+from tests.unit.conftest import make_benchmark_run
 
 P90 = E2ENormalizedInteractivityP90Metric.tag
 P75 = E2ENormalizedInteractivityP75Metric.tag
@@ -88,6 +92,56 @@ def _inject(store: ColumnStore, mask: np.ndarray | None = None) -> dict:
     results: dict = {}
     inject_e2e_normalized_interactivity_metrics(store, results, mask=mask)
     return results
+
+
+@pytest.mark.parametrize(
+    ("scenario", "full_latency_s", "expected_p75", "expected_p90"),
+    [
+        param("agentx", 4, 100 / 3.5, 100 / 3.8, id="agentx"),
+        param("inferencex-agentx-mvp", 4, 100 / 3.5, 100 / 3.8, id="mvp"),
+        param("agentx", None, 100 / 1.75, 100 / 1.9, id="legacy-columns"),
+        param("agentx", 0, 100 / 1.75, 100 / 1.9, id="zero-full-latency"),
+        param("agentx", -1, 100 / 1.75, 100 / 1.9, id="negative-full-latency"),
+        param(None, 4, 100 / 1.75, 100 / 1.9, id="other-streaming"),
+    ],
+)
+async def test_latency_source_by_scenario(
+    scenario: str | None,
+    full_latency_s: int | None,
+    expected_p75: float,
+    expected_p90: float,
+) -> None:
+    acc = MetricsAccumulator(
+        make_benchmark_run(streaming=True, extra={"scenario": scenario})
+    )
+    # Only the first request has a measured 3s tail. AgentX uses [4s, 2s]
+    # when available and [1s, 2s] otherwise.
+    for idx, latency_s in enumerate((1, 2)):
+        metrics = {
+            "request_latency": latency_s * NANOS_PER_SECOND,
+            "output_sequence_length": 100,
+        }
+        if idx == 0 and full_latency_s is not None:
+            metrics["full_response_request_latency"] = full_latency_s * NANOS_PER_SECOND
+        await acc.process_record(
+            MetricRecordsData(
+                metadata=MetricRecordMetadata(
+                    session_num=idx,
+                    turn_index=0,
+                    request_start_ns=NANOS_PER_SECOND,
+                    request_end_ns=(5 if idx == 0 else 3) * NANOS_PER_SECOND,
+                    worker_id="worker",
+                    record_processor_id="rp",
+                    benchmark_phase=CreditPhase.PROFILING,
+                ),
+                metrics=metrics,
+                error=None,
+            )
+        )
+
+    results = (await acc.summarize()).results
+    assert results[P75].avg == pytest.approx(expected_p75)
+    assert results[P90].avg == pytest.approx(expected_p90)
 
 
 def test_inject_matches_inverse_of_ratio_percentile() -> None:

@@ -4,14 +4,16 @@
 
 E2E Normalized Interactivity is the per-request rate at which a user receives
 output tokens INCLUDING the prefill wait: ``output_sequence_length /
-request_latency``. Unlike ``output_token_throughput_per_user`` (``1 / ITL``,
+latency_s``. AgentX uses ``full_response_request_latency`` when available.
+Other runs and requests without an explicit end use ``request_latency``.
+Unlike ``output_token_throughput_per_user`` (``1 / ITL``,
 decode-only), it charges the whole end-to-end latency, so a large TTFT relative
 to the tokens produced pulls it down -- prefill-delaying cannot inflate it.
 
 To reproduce InferenceX's number exactly, the percentile is taken over the
-seconds-per-output-token ratio ``request_latency / OSL`` and then inverted:
+seconds-per-output-token ratio ``latency_s / OSL`` and then inverted:
 
-    p90 interactivity = 1 / p90(request_latency_s / OSL)
+    p90 interactivity = 1 / p90(latency_s / OSL)
 
 This is the slow-tail convention InferenceX enforces for interactivity
 (``1 / p(x)``, NOT ``p(1 / x)``): a higher percentile names a slower, more
@@ -23,7 +25,7 @@ be expressed as a monotonic percentile band (inversion flips the order), so it
 is emitted as named scalars, mirroring InferenceX's ``p75``/``p90`` stored
 values.
 
-The values are injected post-aggregation from the ``request_latency`` and
+The values are injected post-aggregation from the selected latency and
 ``output_sequence_length`` columns by
 :func:`aiperf.metrics.e2e_normalized_interactivity_analyzer.inject_e2e_normalized_interactivity_metrics`,
 mirroring the replay-send-lag and derived-latency families.
@@ -51,7 +53,7 @@ class _E2ENormalizedInteractivityDeferMixin:
     """Deferred-derivation behavior for the injected interactivity metrics.
 
     Not a metric itself (does not subclass BaseMetric) so it is never
-    registered. The whole family is ``1 / p(request_latency / OSL)`` over the
+    registered. The whole family is ``1 / p(latency_s / OSL)`` over the
     per-record columns, which the scalar summarize path cannot express, so the
     derive defers and
     :func:`aiperf.metrics.e2e_normalized_interactivity_analyzer.inject_e2e_normalized_interactivity_metrics`
@@ -61,7 +63,7 @@ class _E2ENormalizedInteractivityDeferMixin:
     def _derive_value(self, metric_results: MetricResultsDict) -> float:
         raise NoMetricValue(
             f"{self.tag} is injected post-aggregation from the "  # type: ignore[attr-defined]
-            "request_latency / output_sequence_length columns"
+            "latency and output_sequence_length columns"
         )
 
 
@@ -96,7 +98,7 @@ class E2ENormalizedInteractivityP90Metric(E2ENormalizedInteractivityPercentileBa
     """P90 (slow-tail) E2E Normalized Interactivity, in tokens/sec/user.
 
     Formula:
-        1 / p90(request_latency_s / output_sequence_length)
+        1 / p90(latency_s / output_sequence_length)
     """
 
     __is_abstract__ = False
@@ -110,7 +112,7 @@ class E2ENormalizedInteractivityP75Metric(E2ENormalizedInteractivityPercentileBa
     """P75 (slow-tail) E2E Normalized Interactivity, in tokens/sec/user.
 
     Formula:
-        1 / p75(request_latency_s / output_sequence_length)
+        1 / p75(latency_s / output_sequence_length)
     """
 
     __is_abstract__ = False

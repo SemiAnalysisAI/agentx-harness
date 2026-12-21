@@ -20,6 +20,8 @@ This document provides a comprehensive reference of all metrics available in AIP
     - [Time to Second Token (TTST)](#time-to-second-token-ttst)
     - [Time to First Output Token (TTFO)](#time-to-first-output-token-ttfo)
     - [Decode Duration](#decode-duration)
+    - [Full Decode Duration](#full-decode-duration)
+    - [Full-Response Request Latency](#full-response-request-latency)
     - [Inter Token Latency (ITL)](#inter-token-latency-itl)
     - [Inter Chunk Latency (ICL)](#inter-chunk-latency-icl)
     - [Output Token Throughput Per User](#output-token-throughput-per-user)
@@ -325,6 +327,25 @@ full_decode_duration_ns = request.end_perf_ns - first_content_response.perf_ns
 
 ---
 
+### Full-Response Request Latency
+
+**Type:** [Record Metric](#record-metrics)
+
+Measures the time from request start until the client finishes consuming the
+stream. This includes TTFT, any generation that continues after the parser
+stops emitting content, and delivery of terminal metadata.
+
+**Formula:**
+```python
+full_response_request_latency_ns = request.end_perf_ns - request.start_perf_ns
+```
+
+This metric requires a streaming token response, at least one parsed content
+chunk, and an explicit request-end timestamp. For older profiles, add the
+request's `time_to_first_token` and `full_decode_duration` in the same unit.
+
+---
+
 ### Inter Token Latency (ITL)
 
 **Type:** [Record Metric](#record-metrics)
@@ -586,7 +607,7 @@ e2e_output_token_throughput = output_sequence_length / request_latency_seconds
 - Available for non-streaming responses (unlike Output Token Throughput Per User which requires streaming).
 - Flags: `PRODUCES_TOKENS_ONLY | LARGER_IS_BETTER`
 - Depends on Output Sequence Length and Request Latency metrics.
-- Its `p10`/`p25` percentiles are numerically the same order statistic as [E2E Normalized Interactivity](#e2e-normalized-interactivity)'s `p90`/`p75` — see that metric for when to prefer the named InferenceX scalar.
+- This metric always uses `request_latency`. For the AgentX Pareto curve, use [E2E Normalized Interactivity](#e2e-normalized-interactivity).
 
 ---
 
@@ -602,7 +623,7 @@ The rate at which a user receives output tokens **including** the prefill wait (
 **Formula:**
 ```python
 # per-request ratio, in seconds per output token
-ratio = request_latency_seconds / output_sequence_length
+ratio = latency_seconds / output_sequence_length
 # invert AFTER taking the percentile (slow-tail convention)
 e2e_normalized_interactivity_p90 = 1.0 / percentile(ratio, 90)
 e2e_normalized_interactivity_p75 = 1.0 / percentile(ratio, 75)
@@ -610,8 +631,9 @@ e2e_normalized_interactivity_p75 = 1.0 / percentile(ratio, 75)
 
 **Notes:**
 - The percentile is taken over the seconds-per-token ratio and then inverted (`1 / p(x)`, **not** `p(1 / x)`). A higher percentile names a slower, more pessimistic tail, so `p90` is the effective token rate of the 90th-percentile worst request. This differs from `p90` of the per-request rate, which would report the fast tail.
-- **Relationship to [E2E Output Token Throughput](#e2e-output-token-throughput).** Because `x -> 1/x` is monotone, `1 / p90(latency/OSL)` is the same order statistic as `p10(OSL/latency)` *over the same requests*. The two differ only in the space the linear interpolation happens in: on a 300-request run they agree to roughly `1e-9` relative, widening to about `1e-3` for small (n < 100) heavy-tailed samples. Note this metric additionally requires `TTFT > 0` and `ISL > 0`, whereas `E2EOutputTokenThroughputMetric` drops a record only when `request_latency` is zero, so the two populations can diverge on a run with zero-length inputs. They are kept as a distinct named family because they pin InferenceX's exact convention (invert *after* the percentile). Prefer this metric when you need the exact AgentX Pareto x-axis; the throughput percentiles are equivalent otherwise.
-- Request-weighted: every request with positive, finite `request_latency`, `output_sequence_length`, and (when present) `time_to_first_token` and `input_sequence_length` contributes one sample, matching InferenceX's filter. The filter can shrink the sample; `count` is not exported for this derived scalar, so a `debug` log reports how many requests were dropped.
+- The `agentx` and `inferencex-agentx-mvp` scenarios use [Full-Response Request Latency](#full-response-request-latency) so that the latency covers tokens counted by the server even after the parser stops emitting content. Other scenarios and requests without an explicit end use `request_latency`.
+- Each request with positive, finite latency, `output_sequence_length`, and (when present) `time_to_first_token` and `input_sequence_length` contributes one sample. A `debug` log reports how many requests the filter dropped.
+- [E2E Output Token Throughput](#e2e-output-token-throughput) uses content latency and interpolates rates directly. Its percentiles can differ when the response continues after the last content chunk or the filter excludes requests.
 - Percentile uses numpy-linear interpolation, matching InferenceX's `quantile`, so values line up exactly for identical inputs.
 - Reported once per run (not per `--slice-duration` timeslice), matching InferenceX's run-level definition.
 
@@ -1817,7 +1839,7 @@ request_latency_ns = request.content_responses[-1].perf_ns - request.start_perf_
 **Notes:**
 - Includes network time, queuing, prompt processing, and content delivery through the final parsed content chunk.
 - It can be shorter than the HTTP lifecycle when a response parser suppresses generated content or terminal usage arrives later.
-- Use `http_req_duration` for the complete HTTP exchange and Full Decode Duration for the post-TTFT interval through request completion.
+- Use [Full-Response Request Latency](#full-response-request-latency) for the interval through stream completion and [Full Decode Duration](#full-decode-duration) for the portion after TTFT.
 
 ---
 

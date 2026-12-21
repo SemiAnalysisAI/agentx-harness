@@ -47,3 +47,34 @@ class RequestLatencyMetric(BaseRecordMetric[int]):
         if final_response_ts < request_ts:
             raise ValueError("Final response timestamp is less than request timestamp.")
         return final_response_ts - request_ts
+
+
+class FullResponseRequestLatencyMetric(BaseRecordMetric[int]):
+    """Client-observed latency from request start through full response consumption."""
+
+    tag = "full_response_request_latency"
+    header = "Full-Response Request Latency"
+    short_header = "Full-Response Req Latency"
+    unit = MetricTimeUnit.NANOSECONDS
+    display_unit = MetricTimeUnit.MILLISECONDS
+    display_order = 302
+    flags = (
+        MetricFlags.STREAMING_TOKENS_ONLY
+        | MetricFlags.PERCENTILE_INCLUDES_FAILED_REQUESTS
+    )
+    required_metrics = None
+
+    def _parse_record(
+        self,
+        record: ParsedResponseRecord,
+        record_metrics: MetricRecordDict,
+    ) -> int:
+        # ParsedResponseRecord.end_perf_ns can fall back to the last response.
+        end_ns = record.request.end_perf_ns
+        if end_ns is None:
+            raise NoMetricValue(
+                "Full response request latency requires an explicit request end timestamp."
+            )
+        if end_ns < record.content_responses[-1].perf_ns:
+            raise ValueError("Request end timestamp is before last content response.")
+        return end_ns - record.start_perf_ns

@@ -5,7 +5,10 @@ import pytest
 
 from aiperf.common.exceptions import NoMetricValue
 from aiperf.metrics.metric_dicts import MetricRecordDict
-from aiperf.metrics.types.request_latency_metric import RequestLatencyMetric
+from aiperf.metrics.types.request_latency_metric import (
+    FullResponseRequestLatencyMetric,
+    RequestLatencyMetric,
+)
 from tests.unit.metrics.conftest import create_record, run_simple_metrics_pipeline
 
 
@@ -55,3 +58,39 @@ class TestRequestLatencyMetric:
         metric = RequestLatencyMetric()
         with pytest.raises(NoMetricValue, match="missing or marked invalid"):
             metric.parse_record(record, MetricRecordDict())
+
+
+class TestFullResponseRequestLatencyMetric:
+    @pytest.mark.parametrize(
+        "end_ns",
+        [
+            pytest.param(200, id="content-at-end"),
+            pytest.param(500, id="silent-tail"),
+        ],
+    )
+    def test_latency_through_request_end(self, end_ns: int) -> None:
+        record = create_record(start_ns=100, responses=[120, 200])
+        record.request.end_perf_ns = end_ns
+        results = run_simple_metrics_pipeline(
+            [record], RequestLatencyMetric.tag, FullResponseRequestLatencyMetric.tag
+        )
+        assert results[RequestLatencyMetric.tag] == [100]
+        assert results[FullResponseRequestLatencyMetric.tag] == [end_ns - 100]
+
+    def test_requires_explicit_end(self) -> None:
+        record = create_record(start_ns=100, responses=[120, 200])
+        record.request.end_perf_ns = None
+        with pytest.raises(NoMetricValue, match="explicit request end"):
+            FullResponseRequestLatencyMetric().parse_record(record, MetricRecordDict())
+
+    def test_requires_content(self) -> None:
+        record = create_record()
+        record.responses.clear()
+        with pytest.raises(NoMetricValue, match="missing or marked invalid"):
+            FullResponseRequestLatencyMetric().parse_record(record, MetricRecordDict())
+
+    def test_rejects_end_before_last_content(self) -> None:
+        record = create_record(start_ns=100, responses=[120, 200])
+        record.request.end_perf_ns = 150
+        with pytest.raises(ValueError, match="before last content"):
+            FullResponseRequestLatencyMetric().parse_record(record, MetricRecordDict())

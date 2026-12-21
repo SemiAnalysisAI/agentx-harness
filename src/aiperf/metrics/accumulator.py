@@ -27,7 +27,7 @@ from aiperf.common.models import (
     ProfileMetricDurationCoverage,
     TimesliceResult,
 )
-from aiperf.common.scenario.inferencex_agentx_mvp import AGENTX
+from aiperf.common.scenario.inferencex_agentx_mvp import AGENTX, INFERENCEX_AGENTX_MVP
 from aiperf.common.types import MetricTagT
 from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.accumulator_sweeps import compute_sweep_curves
@@ -774,7 +774,7 @@ class MetricsAccumulator(BaseMetricsProcessor):
                 warn_degraded=self._warn_replay_degraded,
             )
             # E2E Normalized Interactivity (AgentX/InferenceX Pareto x-axis):
-            # 1 / p(request_latency_s / OSL), request-weighted over the masked
+            # 1 / p(latency_s / OSL), request-weighted over the masked
             # columns. Reported run-scoped (not per timeslice) to match InferenceX,
             # which defines this x-axis at run level only -- unlike the send-lag
             # family above, the value is well-defined per slice, so per-slice
@@ -783,6 +783,8 @@ class MetricsAccumulator(BaseMetricsProcessor):
                 self._column_store,
                 overall_results,
                 mask=mask,
+                use_full_response=self.run.cfg.scenario
+                in (AGENTX.name, INFERENCEX_AGENTX_MVP.name),
             )
 
         overall_results = self._filter_hidden_metrics(overall_results)

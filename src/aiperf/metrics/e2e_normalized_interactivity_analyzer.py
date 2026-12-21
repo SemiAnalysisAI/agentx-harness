@@ -11,13 +11,13 @@ derivation; this module owns the columnar computation and injection, mirroring
 :mod:`aiperf.metrics.derived_latency`.
 
 The value reproduces InferenceX's derivation exactly: the percentile is taken
-over the per-request seconds-per-output-token ratio ``request_latency_s / OSL``
+over the per-request seconds-per-output-token ratio ``latency_s / OSL``
 and then inverted, so ``p90`` is the effective token rate of the 90th-percentile
 (slowest) request::
 
-    p90 interactivity = 1 / p90(request_latency_s / OSL)
+    p90 interactivity = 1 / p90(latency_s / OSL)
 
-Request-weighted: every request with positive, finite ``request_latency``,
+Request-weighted: every request with positive, finite latency,
 ``output_sequence_length``, and -- when the columns are present --
 ``time_to_first_token`` and ``input_sequence_length`` contributes one sample,
 matching InferenceX's filter (all four fields > 0).
@@ -43,7 +43,10 @@ from aiperf.metrics.types.input_sequence_length_metric import InputSequenceLengt
 from aiperf.metrics.types.output_sequence_length_metric import (
     OutputSequenceLengthMetric,
 )
-from aiperf.metrics.types.request_latency_metric import RequestLatencyMetric
+from aiperf.metrics.types.request_latency_metric import (
+    FullResponseRequestLatencyMetric,
+    RequestLatencyMetric,
+)
 from aiperf.metrics.types.ttft_metric import TTFTMetric
 
 if TYPE_CHECKING:
@@ -68,6 +71,7 @@ _FILTER_ONLY_TAGS = (TTFTMetric.tag, InputSequenceLengthMetric.tag)
 def _compute_finite_ratios(
     store: ColumnStore,
     mask: NDArray[np.bool_] | None,
+    use_full_response: bool,
 ) -> NDArray[np.float64] | None:
     """Return the finite per-request seconds-per-output-token ratios that pass the
     positive/finite filter, or ``None`` when nothing qualifies.
@@ -96,6 +100,11 @@ def _compute_finite_ratios(
         return col[: len(mask)][mask]
 
     latency_ns = _column(RequestLatencyMetric.tag)
+    if use_full_response and FullResponseRequestLatencyMetric.tag in tags:
+        # AgentX counts tokens that the parser may suppress after end-of-message.
+        # Rows without a valid request end keep their content latency.
+        full_ns = _column(FullResponseRequestLatencyMetric.tag)
+        latency_ns = np.where(np.isfinite(full_ns) & (full_ns > 0), full_ns, latency_ns)
     osl = _column(OutputSequenceLengthMetric.tag)
 
     keep = np.isfinite(latency_ns) & (latency_ns > 0) & np.isfinite(osl) & (osl > 0)
@@ -140,6 +149,8 @@ def inject_e2e_normalized_interactivity_metrics(
     store: ColumnStore,
     results: dict[str, MetricResult],
     mask: NDArray[np.bool_] | None = None,
+    *,
+    use_full_response: bool = False,
 ) -> None:
     """Inject the E2E Normalized Interactivity percentile family.
 
@@ -147,7 +158,7 @@ def inject_e2e_normalized_interactivity_metrics(
     when no request passes the positive-and-finite filter. Pure side effect on
     ``results``.
     """
-    ratio = _compute_finite_ratios(store, mask)
+    ratio = _compute_finite_ratios(store, mask, use_full_response)
     if ratio is None:
         return
 
