@@ -5,7 +5,10 @@ import pytest
 
 from aiperf.common.exceptions import NoMetricValue
 from aiperf.metrics.metric_dicts import MetricRecordDict
-from aiperf.metrics.types.request_latency_metric import RequestLatencyMetric
+from aiperf.metrics.types.request_latency_metric import (
+    FullResponseRequestLatencyMetric,
+    RequestLatencyMetric,
+)
 from tests.unit.metrics.conftest import create_record, run_simple_metrics_pipeline
 
 
@@ -55,3 +58,26 @@ class TestRequestLatencyMetric:
         metric = RequestLatencyMetric()
         with pytest.raises(NoMetricValue, match="missing or marked invalid"):
             metric.parse_record(record, MetricRecordDict())
+
+
+class TestFullResponseRequestLatencyMetric:
+    def test_includes_time_after_last_content_response(self):
+        """A parser-suppressed tail counts toward the full-response latency"""
+        # Start 100ns, last content 200ns, HTTP response consumed at 500ns
+        record = create_record(start_ns=100, responses=[120, 200])
+        record.request.end_perf_ns = 500
+
+        metric_results = run_simple_metrics_pipeline(
+            [record],
+            RequestLatencyMetric.tag,
+            FullResponseRequestLatencyMetric.tag,
+        )
+        assert metric_results[RequestLatencyMetric.tag] == [100]
+        assert metric_results[FullResponseRequestLatencyMetric.tag] == [400]
+
+    def test_requires_request_end_timestamp(self):
+        record = create_record(start_ns=100, responses=[120, 200])
+        record.request.end_perf_ns = None
+
+        with pytest.raises(NoMetricValue, match="explicit request end timestamp"):
+            FullResponseRequestLatencyMetric().parse_record(record, MetricRecordDict())

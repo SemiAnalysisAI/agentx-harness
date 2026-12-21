@@ -43,7 +43,10 @@ from aiperf.metrics.types.input_sequence_length_metric import InputSequenceLengt
 from aiperf.metrics.types.output_sequence_length_metric import (
     OutputSequenceLengthMetric,
 )
-from aiperf.metrics.types.request_latency_metric import RequestLatencyMetric
+from aiperf.metrics.types.request_latency_metric import (
+    FullResponseRequestLatencyMetric,
+    RequestLatencyMetric,
+)
 from aiperf.metrics.types.ttft_metric import TTFTMetric
 
 if TYPE_CHECKING:
@@ -96,6 +99,10 @@ def _compute_finite_ratios(
         return col[: len(mask)][mask]
 
     latency_ns = _column(RequestLatencyMetric.tag)
+    if FullResponseRequestLatencyMetric.tag in tags:
+        # Charge output a server-side parser suppressed after the last content chunk.
+        full_ns = _column(FullResponseRequestLatencyMetric.tag)
+        latency_ns = np.where(np.isfinite(full_ns), full_ns, latency_ns)
     osl = _column(OutputSequenceLengthMetric.tag)
 
     keep = np.isfinite(latency_ns) & (latency_ns > 0) & np.isfinite(osl) & (osl > 0)
