@@ -163,3 +163,7 @@ class WekaTrace(AIPerfBaseModel):
     totals: dict[str, Any] | None = Field(
         default=None, description="Optional trace-level summary; opaque."
     )
+    images: list[dict[str, int]] | None = Field(
+        default=None,
+        description="Images to send in place of text stand-ins; see trace_images.",
+    )

@@ -26,15 +26,16 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing import shared_memory
-from typing import NotRequired, TypeAlias, TypedDict
+from typing import Any, NotRequired, TypeAlias, TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
 
 from aiperf.common.hash_id_random_generator import HashIdRandomGenerator
 from aiperf.common.tokenizer import Tokenizer
+from aiperf.common.trace_images import decode_with_images
 from aiperf.dataset._mp_context import get_loader_mp_context
 from aiperf.dataset.loader._delay_cap import DelayCapTracker
 
@@ -207,7 +208,7 @@ class _WekaChildPayload(TypedDict):
 
 _DecodeBlocksFn: TypeAlias = Callable[[list[int]], list[int]]
 _SamplePartialTailFn: TypeAlias = Callable[[int, str], list[int]]
-_DecodeTokensFn: TypeAlias = Callable[[list[int]], str]
+_DecodeTokensFn: TypeAlias = Callable[[list[int]], str | list[dict[str, Any]]]
 
 
 @dataclass(slots=True)
@@ -253,6 +254,7 @@ class _WekaTraceTask:
     model_map: dict[str, str]
     block_size: int
     tool_shaped_messages: bool = False
+    image_blocks: dict[int, list[int]] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -312,6 +314,7 @@ def _init_worker(args: _WekaWorkerInitArgs) -> None:
 def _make_scope_helpers(
     scope: str,
     block_size: int,
+    images: dict[int, list[int]] | None = None,
 ) -> tuple[_DecodeBlocksFn, _SamplePartialTailFn, _DecodeTokensFn]:
     """Return (decode_block_tokens, sample_partial_tail_tokens, decode_tokens_to_text)
     bound to a fresh per-scope cache + RNG.
@@ -330,7 +333,7 @@ def _make_scope_helpers(
 
     rng = HashIdRandomGenerator(state.base_seed, _internal=True)
     rng.set_trace_id(scope)
-    cache: dict[int, list[int]] = {}
+    cache: dict[int, list[int]] = dict(images or {})
 
     def decode_block_tokens(hash_ids: list[int]) -> list[int]:
         out: list[int] = []
@@ -355,8 +358,8 @@ def _make_scope_helpers(
         offset = int.from_bytes(digest[:8], "big") % max(corpus_size - n_tokens, 1)
         return list(corpus[offset : offset + n_tokens])
 
-    def decode_tokens_to_text(tokens: list[int]) -> str:
-        return state.tokenizer.decode(tokens)
+    def decode_tokens_to_text(tokens: list[int]) -> str | list[dict[str, Any]]:
+        return decode_with_images(tokens, state.tokenizer.decode)
 
     return decode_block_tokens, sample_partial_tail_tokens, decode_tokens_to_text
 
@@ -381,7 +384,7 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
 
     parent = task.parent
     parent_decode, parent_partial, parent_decode_text = _make_scope_helpers(
-        task.trace_id, bs
+        task.trace_id, bs, task.image_blocks
     )
 
     parent_recon = ConversationReconstructor(
@@ -617,7 +620,7 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
         # namespace (see _reconstruct_serial): scope on parent_trace_id, not
         # the child session_id, so shared blocks decode identically.
         child_decode, child_partial, child_decode_text = _make_scope_helpers(
-            cp["parent_trace_id"], bs
+            cp["parent_trace_id"], bs, task.image_blocks
         )
         child_recon = ConversationReconstructor(
             block_size=bs,

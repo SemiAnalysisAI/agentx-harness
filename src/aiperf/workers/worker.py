@@ -81,6 +81,7 @@ from aiperf.dataset.memory_map_utils import (
     turn_from_payload_turn,
 )
 from aiperf.dataset.protocols import DatasetClientStoreProtocol
+from aiperf.common.trace_images import render_images
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import PluginType
 from aiperf.records.payload_retention import resolve_strip_record_payload_bytes
@@ -1176,6 +1177,9 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             session.conversation.system_message,
         )
         self._maybe_warn_cache_bust_silent_drop(session, credit)
+        await render_images(
+            _effective_prefix_turns(session), credit.cache_bust_marker or ""
+        )
 
         request_info = self._create_request_info(
             session=session,

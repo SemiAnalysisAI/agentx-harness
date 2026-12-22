@@ -25,6 +25,11 @@ from aiperf.common.enums import ConversationContextMode, TurnInputKind
 from aiperf.common.environment import Environment
 from aiperf.common.exceptions import DatasetLoaderError
 from aiperf.common.models import Conversation, ReplayTurnReference
+from aiperf.common.trace_images import (
+    decode_with_images,
+    image_blocks,
+    open_with_parts,
+)
 from aiperf.dataset.generator.prompt import PromptGenerator
 from aiperf.dataset.loader._delay_cap import DelayCapTracker
 from aiperf.dataset.loader.base_loader import BaseFileLoader
@@ -817,6 +822,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         # ``_block_size_for_trace`` so the user-override > trace-declared > 64
         # precedence is honored without changing the callback signature.
         self._block_size = self._user_block_size_override or 64
+        self._image_blocks: dict[str, dict[int, list[int]]] = {}
         self._delay_cap_tracker = DelayCapTracker(
             cap_seconds=self._inter_turn_delay_cap_seconds
         )
@@ -1051,6 +1057,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         for trace_id, wekas in data.items():
             trace = wekas[0]
             trace_bs = self._block_size_for_trace(trace)
+            self._image_blocks[trace_id] = image_blocks(trace.images, trace_bs)
             normals: list[tuple[int, _NormalRequestT]] = []
             subagents: list[tuple[int, WekaSubagentEntry]] = []
             for idx, req in enumerate(trace.requests):
@@ -1394,9 +1401,9 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             tokens.extend(cached)
         return tokens
 
-    def _decode_tokens_to_text(self, tokens: list[int]) -> str:
+    def _decode_tokens_to_text(self, tokens: list[int]) -> str | list[dict[str, Any]]:
         """Decode a Qwen token list to text (no special-token insertion)."""
-        return self.prompt_generator.tokenizer.decode(tokens)
+        return decode_with_images(tokens, self.prompt_generator.tokenizer.decode)
 
     def convert_to_conversations(
         self, data: dict[str, list[WekaTrace]]
@@ -1503,6 +1510,9 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             # that share the same PromptGenerator.
             self.prompt_generator._cache.clear()
 
+        open_with_parts(
+            conversations, {t for t, blocks in self._image_blocks.items() if blocks}
+        )
         _install_replay_dependencies(conversations)
 
         from aiperf.common.models import DatasetMetadata
@@ -1582,6 +1592,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             # prevent cross-trace hash_id aliasing inflating KV-cache hit rates.
             pg = self.prompt_generator
             pg._cache.clear()
+            pg._cache.update(self._image_blocks.get(plan.trace_id, {}))
             pg._hash_id_corpus_rng.set_trace_id(plan.trace_id)
 
             # Sync the instance attribute so the ``_decode_block_tokens``
@@ -1902,6 +1913,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
             # same tokens, reproducing the real cross-agent shared prefix.
             pg = self.prompt_generator
             pg._cache.clear()
+            pg._cache.update(self._image_blocks.get(cp.parent_trace_id, {}))
             pg._hash_id_corpus_rng.set_trace_id(cp.parent_trace_id)
             # Sync for ``_decode_block_tokens``; see parent loop above.
             self._block_size = cp.block_size
@@ -2019,6 +2031,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
         """
         pg = self.prompt_generator
         pg._cache.clear()
+        pg._cache.update(self._image_blocks.get(fp.parent_trace_id, {}))
         pg._hash_id_corpus_rng.set_trace_id(fp.parent_trace_id)
         self._block_size = fp.block_size
 
@@ -2238,6 +2251,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     model_map=model_map_per_trace.get(plan.trace_id, {}),
                     tool_shaped_messages=self._tool_shaped_messages,
                     block_size=plan.block_size,
+                    image_blocks=self._image_blocks.get(plan.trace_id, {}),
                 )
             )
         return tasks
