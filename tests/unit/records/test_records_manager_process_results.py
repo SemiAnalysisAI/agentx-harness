@@ -344,6 +344,52 @@ class TestProcessResultsAccumulatorPath:
         assert any("summarize boom" in str(err.message or err) for err in result.errors)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("scenario", "diff", "fatal"),
+        [
+            param("agentx", (0.0, 0.0), False, id="exact"),
+            param("agentx", (-2.0, 2.0), False, id="at_limit"),
+            param("agentx", (-2.5, 0.0), True, id="short"),
+            param("agentx", (0.0, 100.0), True, id="long"),
+            param("agentx", None, True, id="no_output_length"),
+            param(None, (-50.0, 0.0), False, id="no_scenario"),
+        ],
+    )  # fmt: skip
+    async def test_osl_mismatch_gate(
+        self, scenario: str | None, diff: tuple[float, float] | None, fatal: bool
+    ) -> None:
+        """One profiling request more than 2% off its max_tokens fails an AgentX run."""
+        records = [
+            MetricResult(tag="request_count", header="Request Count", unit="requests", avg=10.0)
+        ]  # fmt: skip
+        if diff is not None:
+            records.append(
+                MetricResult(
+                    tag="osl_mismatch_diff_pct",
+                    header="OSL Mismatch Diff %",
+                    unit="%",
+                    avg=0.0,
+                    min=diff[0],
+                    max=diff[1],
+                    count=10,
+                )
+            )
+        acc = _make_summary_accumulator(records)
+        mgr = _make_manager_mock(accumulators={AccumulatorType.METRIC_RESULTS: acc})
+        mgr.run.cfg.scenario = scenario
+
+        result = await mgr._process_results(
+            phase=CreditPhase.PROFILING, cancelled=False
+        )
+
+        assert [error.type for error in result.fatal_errors] == (
+            ["OSLMismatchError"] if fatal else []
+        )
+        assert result.results.runtime_submission_invalid_reasons == (
+            ["osl_mismatch"] if fatal else []
+        )
+
+    @pytest.mark.asyncio
     async def test_agentx_metric_coverage_failure_is_fatal(self) -> None:
         """A duration-based AgentX phase below 95% remains exportable but fatal."""
         acc = _make_summary_accumulator([_STUB_METRIC_RESULT])

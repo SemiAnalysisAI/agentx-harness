@@ -38,6 +38,7 @@ def test_inferencex_agentx_mvp_registered():
     assert spec.trace_idle_gap_cap_seconds is None
     assert spec.system_idle_gap_cap_seconds == 10.0
     assert spec.minimum_profile_metric_coverage_ratio == 0.95
+    assert spec.max_osl_mismatch_pct == 2.0
     assert spec.forbid_inter_turn_delay_cap is True
 
 
