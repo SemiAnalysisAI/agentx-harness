@@ -42,6 +42,8 @@ This document provides a comprehensive reference of all metrics available in AIP
     - [Number of Images](#number-of-images)
     - [Image Throughput](#image-throughput)
     - [Image Latency](#image-latency)
+    - [Image Input Tokens](#image-input-tokens)
+    - [Text Input Tokens](#text-input-tokens)
   - [Video Metrics](#video-metrics)
     - [Video Inference Time](#video-inference-time)
     - [Video Peak Memory](#video-peak-memory)
@@ -727,6 +729,47 @@ image_latency = request_latency_ms / num_images
 
 **Notes:**
 - Lower values indicate faster per-image generation.
+
+---
+
+### Image Input Tokens
+
+**Type:** [Record Metric](#record-metrics)
+
+Estimated input tokens taken by the images of a request. Each PNG data-URL image in the wire payload counts `(width / 28) * (height / 28)` tokens (Qwen2.5-VL style 28x28 patches), read from the PNG header.
+
+**Formula:**
+```python
+image_input_tokens = sum(round(width / 28) * round(height / 28) for each PNG data-URL image)
+```
+
+**Notes:**
+- An estimate. The model's image tokenization decides the real count; `usage_prompt_tokens` stays the server's number.
+- Images in other encodings or behind remote URLs are not estimated. A request with no estimated image reports no value.
+- `total_image_input_tokens` and `total_num_images` are the sums over valid requests.
+- Not displayed in console output (`console_group = MetricConsoleGroup.NONE`).
+
+---
+
+### Text Input Tokens
+
+**Type:** [Record Metric](#record-metrics)
+
+Input tokens left for text on a request that carries estimated image tokens.
+
+**Formula:**
+```python
+# server token counts (usage.prompt_tokens includes the images)
+text_input_tokens = max(input_sequence_length - image_input_tokens, 0)
+# client-side tokenization (counts text only)
+text_input_tokens = input_sequence_length
+```
+
+**Notes:**
+- Reported only for requests that have `image_input_tokens`.
+- With server token counts it is as accurate as the image token estimate. A server that does not count image tokens in `usage.prompt_tokens` makes it too low.
+- `total_text_input_tokens` is the sum over valid requests.
+- Not displayed in console output (`console_group = MetricConsoleGroup.NONE`).
 
 ---
 

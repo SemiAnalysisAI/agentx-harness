@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 from aiperf.common.constants import SYSTEM_PROMPT_JOIN_SEP
 from aiperf.common.enums import MediaType
 from aiperf.common.environment import Environment
+from aiperf.common.image_placeholders import materialize_image_placeholders
 from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models import (
     BaseResponseData,
@@ -381,6 +382,7 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
                 if turn.reset_context:
                     messages = []
                 for item in turn.raw_messages:
+                    item = materialize_image_placeholders(item)
                     wire_item = (
                         transform_raw_item(item)
                         if transform_raw_item is not None

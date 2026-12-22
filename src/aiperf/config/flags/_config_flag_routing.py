@@ -147,6 +147,11 @@ _ROUTED_OUTSIDE_SECTIONS: frozenset[str] = frozenset(
         # truncation handling, carried onto every dataset variant by
         # _VERBATIM_DATASET_FIELDS
         "end_conversation_on_truncation",
+        # image-token replacement, carried onto every dataset variant by
+        # _VERBATIM_DATASET_FIELDS
+        "image_token_ratio",
+        "image_seed",
+        "image_resolution",
         # baseten_trace dataset knobs carried by _VERBATIM_DATASET_FIELDS;
         # against another format they raise rather than drop
         "force_min_tokens",
@@ -237,6 +242,9 @@ DATASET_FIELDS_OUTSIDE_INPUT: frozenset[str] = frozenset(
     {
         "end_conversation_on_truncation",
         "force_min_tokens",
+        "image_resolution",
+        "image_seed",
+        "image_token_ratio",
         "inter_turn_delay_cap_seconds",
         "max_idle_gap_cap_seconds",
         "omit_kv_hints",

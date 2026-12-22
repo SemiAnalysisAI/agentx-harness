@@ -6,12 +6,17 @@ import pytest
 from aiperf.common.exceptions import NoMetricValue
 from aiperf.common.models import ParsedResponseRecord
 from aiperf.common.models.dataset_models import Image, Turn
-from aiperf.metrics.metric_dicts import MetricRecordDict
+from aiperf.metrics.metric_dicts import MetricRecordDict, MetricResultsDict
 from aiperf.metrics.types.good_request_count_metric import GoodRequestCountMetric
 from aiperf.metrics.types.image_metrics import (
+    ImageInputTokensMetric,
     ImageLatencyMetric,
     ImageThroughputMetric,
     NumImagesMetric,
+    TextInputTokensMetric,
+    TotalImageInputTokensMetric,
+    TotalNumImagesMetric,
+    TotalTextInputTokensMetric,
 )
 from aiperf.metrics.types.request_latency_metric import RequestLatencyMetric
 from tests.unit.metrics.conftest import create_record, run_simple_metrics_pipeline
@@ -254,3 +259,60 @@ class TestImageMetricsIntegration:
         assert metric_results[NumImagesMetric.tag] == [5]
         assert metric_results[ImageThroughputMetric.tag] == [5.0]
         assert metric_results[ImageLatencyMetric.tag] == [200.0]
+
+
+class TestImageTokenMetrics:
+    """Estimated image tokens and the text remainder of the input count."""
+
+    @staticmethod
+    def _record(
+        image_tokens: int, images: int, input_tokens: int | None, *, server: bool
+    ) -> ParsedResponseRecord:
+        record = create_record(start_ns=100, responses=[150], input_tokens=input_tokens)
+        record.media_counts.images = images
+        record.media_counts.image_tokens = image_tokens
+        record.media_counts.server_counted_input = server
+        return record
+
+    def test_image_input_tokens_server_counts_text_is_remainder(self):
+        records = [
+            self._record(512, 2, 10_000, server=True),
+            self._record(256, 1, 4_000, server=True),
+        ]
+        results = run_simple_metrics_pipeline(
+            records, ImageInputTokensMetric.tag, TextInputTokensMetric.tag
+        )
+        assert results[ImageInputTokensMetric.tag] == [512, 256]
+        assert results[TextInputTokensMetric.tag] == [9_488, 3_744]
+
+    @pytest.mark.parametrize(
+        ("total_metric", "record_metric"),
+        [
+            (TotalNumImagesMetric, NumImagesMetric),
+            (TotalImageInputTokensMetric, ImageInputTokensMetric),
+            (TotalTextInputTokensMetric, TextInputTokensMetric),
+        ],
+    )
+    def test_total_image_metrics_report_record_metric_sum(
+        self, total_metric, record_metric
+    ):
+        metric_results = MetricResultsDict()
+        metric_results[record_metric.tag] = 768
+        assert total_metric().derive_value(metric_results) == 768
+        assert total_metric.required_metrics == {record_metric.tag}
+
+    def test_text_input_tokens_client_counts_returned_unchanged(self):
+        record = self._record(512, 2, 10_000, server=False)
+        results = run_simple_metrics_pipeline([record], TextInputTokensMetric.tag)
+        assert results[TextInputTokensMetric.tag] == [10_000]
+
+    def test_image_token_metrics_text_only_record_no_value(self):
+        record = self._record(0, 0, 10_000, server=True)
+        for metric in (ImageInputTokensMetric(), TextInputTokensMetric()):
+            with pytest.raises(NoMetricValue):
+                metric.parse_record(record, MetricRecordDict())
+
+    def test_text_input_tokens_missing_input_count_no_value(self):
+        record = self._record(512, 2, None, server=True)
+        with pytest.raises(NoMetricValue):
+            TextInputTokensMetric().parse_record(record, MetricRecordDict())

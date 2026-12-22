@@ -277,6 +277,9 @@ _VERBATIM_DATASET_FIELDS = (
     ("system_prompt", "system_prompt", False),
     ("system_prompt_file", "system_prompt_file", False),
     ("end_conversation_on_truncation", "end_conversation_on_truncation", False),
+    ("image_token_ratio", "image_token_ratio", False),
+    ("image_seed", "image_seed", False),
+    ("image_resolution", "image_resolution", False),
 )
 
 

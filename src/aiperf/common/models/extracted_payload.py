@@ -45,6 +45,12 @@ class ExtractedPayload(AIPerfBaseModel):
         default=0,
         description="Count of image content parts in the payload.",
     )
+    image_tokens: int = Field(
+        default=0,
+        description="Estimated prompt tokens of the PNG data-URL images in the "
+        "payload, (width/28)*(height/28) per image. Images in other encodings "
+        "or behind remote URLs are not estimated and add 0.",
+    )
     audio_count: int = Field(
         default=0,
         description="Count of audio content parts in the payload.",

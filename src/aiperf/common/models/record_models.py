@@ -1774,6 +1774,13 @@ class MediaCounts:
     images: int = 0
     """Count of image content parts in the wire payload."""
 
+    image_tokens: int = 0
+    """Estimated prompt tokens of the PNG data-URL images in the wire payload."""
+
+    server_counted_input: bool = False
+    """True when the record's input token count is the server's ``usage`` value,
+    which includes image tokens; a client-side count covers text only."""
+
     audios: int = 0
     """Count of audio content parts in the wire payload."""
 

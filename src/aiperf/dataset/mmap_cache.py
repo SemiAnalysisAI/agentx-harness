@@ -990,6 +990,16 @@ def _settings_payload_from_run(run: BenchmarkRun) -> dict[str, object]:
         "entries_explicit": getattr(dataset, "entries_explicit", False),
     }
 
+    # Image placeholders are cut into the cached raw_messages at load. Keyed
+    # only when on, so runs without images keep their existing cache entries.
+    image_token_ratio = getattr(dataset, "image_token_ratio", 0.0)
+    if image_token_ratio > 0:
+        payload["image_tokens"] = {
+            "ratio": image_token_ratio,
+            "seed": dataset.image_seed,
+            "resolution": dataset.image_resolution,
+        }
+
     if system_prompt is not None:
         payload["system_prompt_sha256"] = hashlib.sha256(
             system_prompt.encode("utf-8")

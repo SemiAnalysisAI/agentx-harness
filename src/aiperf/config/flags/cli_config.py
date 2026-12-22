@@ -2002,6 +2002,57 @@ class CLIConfig(BaseConfig):
         ),
     ] = ImageSourceSamplingStrategy.RANDOM_WITH_REPLACEMENT
 
+    image_token_ratio: Annotated[
+        float | None,
+        Field(
+            default=None,
+            ge=0.0,
+            le=0.5,
+            description="Share of each replayed conversation's input text tokens to "
+            "replace with synthetic images, e.g. `0.05` for 5%. At dataset load the "
+            "text is cut from user messages and image placeholders of the same "
+            "estimated token count are left in its place; at request time each "
+            "placeholder becomes an OpenAI `image_url` content part with a PNG data "
+            "URL. Input length stays about the same. Applies to datasets that replay "
+            "pre-rendered messages (trace replay, including `--scenario agentx`). "
+            "Default: `0` (off). Maps to the dataset's ``image_token_ratio``.",
+        ),
+        CLIParameter(
+            name=("--image-token-ratio",),
+            group=Groups.IMAGE_INPUT,
+        ),
+    ] = None
+
+    image_seed: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description="Seed for `--image-token-ratio` image placement and pixels. "
+            "The same seed gives the same images at the same positions. "
+            "Default: `42`. Maps to the dataset's ``image_seed``.",
+        ),
+        CLIParameter(
+            name=("--image-seed",),
+            group=Groups.IMAGE_INPUT,
+        ),
+    ] = None
+
+    image_resolution: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description="Comma-separated `WIDTHxHEIGHT` sizes `--image-token-ratio` "
+            "draws images from, largest first until the token budget is spent. "
+            "Estimated tokens per image are `(width/28)*(height/28)` (Qwen2.5-VL "
+            "style 28x28 patches). Default: `448x448,896x896,1344x1344`. "
+            "Maps to the dataset's ``image_resolution``.",
+        ),
+        CLIParameter(
+            name=("--image-resolution",),
+            group=Groups.IMAGE_INPUT,
+        ),
+    ] = None
+
     ##############################################################################
     # Video Input
     ##############################################################################

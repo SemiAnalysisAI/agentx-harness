@@ -17,6 +17,10 @@ from typing import Any
 import orjson
 
 from aiperf.common.enums import MediaType
+from aiperf.common.image_placeholders import (
+    estimate_image_tokens,
+    png_data_url_size,
+)
 from aiperf.common.models import ExtractedPayload
 
 
@@ -171,6 +175,11 @@ def _walk_content_part(
             msg_text_parts.append(text)
     elif media is MediaType.IMAGE:
         result.image_count += 1
+        image_url = part.get("image_url")
+        if isinstance(image_url, dict):
+            size = png_data_url_size(image_url.get("url"))
+            if size is not None:
+                result.image_tokens += estimate_image_tokens(*size)
     elif media is MediaType.AUDIO:
         result.audio_count += 1
     elif media is MediaType.VIDEO:

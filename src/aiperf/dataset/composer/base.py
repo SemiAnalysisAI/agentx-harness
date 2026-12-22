@@ -13,6 +13,10 @@ from aiperf.common.enums import (
     ModelSelectionStrategy,
     RandomCorpusStyle,
 )
+from aiperf.common.image_placeholders import (
+    mark_image_placeholders,
+    parse_image_resolutions,
+)
 from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models import Conversation, Turn
 from aiperf.common.models.sequence_distribution import SequenceLengthSampler
@@ -583,6 +587,32 @@ class BaseDatasetComposer(AIPerfLoggerMixin, ABC):
             conversations: List of conversations to finalize
         """
         self._inject_context_prompts(conversations)
+        self._mark_image_placeholders(conversations)
+
+    def _mark_image_placeholders(self, conversations: list[Conversation]) -> None:
+        """Cut ``image_token_ratio`` of replayed text into image placeholders."""
+        ratio = getattr(self._dataset, "image_token_ratio", 0.0)
+        if ratio <= 0:
+            return
+        stats = mark_image_placeholders(
+            conversations,
+            ratio=ratio,
+            seed=self._dataset.image_seed,
+            resolutions=parse_image_resolutions(self._dataset.image_resolution),
+            tokenizer=self.tokenizer,
+        )
+        if not stats["images"]:
+            self.warning(
+                f"--image-token-ratio {ratio} placed no images: the dataset has "
+                "no replayed user message long enough to hold one"
+            )
+            return
+        share = stats["image_tokens"] / stats["text_tokens"]
+        self.info(
+            f"Marked {stats['images']:,} image placeholders "
+            f"({stats['image_tokens']:,} estimated image tokens, {share:.2%} of "
+            f"{stats['text_tokens']:,} dataset text tokens)"
+        )
 
     def _inject_custom_system_prompt(self, conversations: list[Conversation]) -> None:
         """Prepend the user's verbatim ``--system-prompt`` to every conversation.

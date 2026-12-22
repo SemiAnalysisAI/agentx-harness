@@ -246,6 +246,8 @@ class InferenceResultParser(CommunicationMixin):
         media_counts = (
             MediaCounts(
                 images=inputs.image_count,
+                image_tokens=inputs.image_tokens,
+                server_counted_input=self.run.cfg.endpoint.use_server_token_count,
                 audios=inputs.audio_count,
                 videos=inputs.video_count,
             )

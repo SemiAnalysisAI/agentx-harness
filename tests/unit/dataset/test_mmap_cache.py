@@ -331,6 +331,41 @@ class TestComputeCacheKey:
         assert k1 is not None and k2 is not None
         assert k1 != k2, "random_seed must distinguish the cache key"
 
+    def test_image_token_ratio_changes_key_only_when_on(self, tmp_path: Path) -> None:
+        # Placeholders are cut into the cached messages at load, so ratio,
+        # seed and resolution must key the cache. An explicit ratio of 0 must
+        # keep the key a run without the flag gets.
+        from aiperf.plugin.enums import CustomDatasetType
+
+        trace = _write_input_file(
+            tmp_path,
+            b'{"session_id": "s1", "timestamp": 0, "input_length": 8, '
+            b'"output_length": 4}\n',
+        )
+
+        def _key(**flags: object) -> str | None:
+            run = make_run_from_cli(
+                CLIConfig(
+                    model_names=["test-model"],
+                    input_file=str(trace),
+                    custom_dataset_type=CustomDatasetType.MOONCAKE_TRACE,
+                    **flags,
+                )
+            )
+            return mmap_cache.compute_cache_key_from_run(run)
+
+        base = _key()
+        assert base is not None
+        assert _key(image_token_ratio=0.0, image_seed=7) == base
+        keys = {
+            base,
+            _key(image_token_ratio=0.05),
+            _key(image_token_ratio=0.10),
+            _key(image_token_ratio=0.05, image_seed=7),
+            _key(image_token_ratio=0.05, image_resolution="448x448"),
+        }
+        assert len(keys) == 5
+
     def test_settings_payload_key_set_is_frozen(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

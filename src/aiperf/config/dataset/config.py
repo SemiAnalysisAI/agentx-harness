@@ -40,6 +40,7 @@ from aiperf.config.dataset.content import (
     PromptSelectionConfig,
     RankingsConfig,
 )
+from aiperf.config.dataset.image_tokens import ImageTokenRatioMixin
 from aiperf.config.dataset.remote_ref import (
     RemoteFixedScheduleCheck,
     RemoteRef,
@@ -94,7 +95,7 @@ _DatasetName = Annotated[
 
 
 # Dataset type variants using discriminated unions
-class SyntheticDataset(SystemPromptMixin, EndOnTruncationMixin):
+class SyntheticDataset(SystemPromptMixin, EndOnTruncationMixin, ImageTokenRatioMixin):
     """
     Synthetic dataset configuration.
 
@@ -297,7 +298,7 @@ class SyntheticDataset(SystemPromptMixin, EndOnTruncationMixin):
         return self
 
 
-class FileDataset(SystemPromptMixin, EndOnTruncationMixin):
+class FileDataset(SystemPromptMixin, EndOnTruncationMixin, ImageTokenRatioMixin):
     """
     File-based dataset configuration.
 
@@ -839,7 +840,7 @@ class FileDataset(SystemPromptMixin, EndOnTruncationMixin):
         return self
 
 
-class PublicDataset(SystemPromptMixin, EndOnTruncationMixin):
+class PublicDataset(SystemPromptMixin, EndOnTruncationMixin, ImageTokenRatioMixin):
     """
     Public dataset configuration.
 
