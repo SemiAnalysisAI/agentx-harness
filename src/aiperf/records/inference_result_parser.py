@@ -378,7 +378,6 @@ class InferenceResultParser(CommunicationMixin):
             )
 
         resp = self.endpoint.extract_response_data(request_record)
-        finish_reason = self._extract_finish_reason(request_record)
 
         # Free the raw responses list after extraction.
         # Skip when RAW export needs the original responses for serialization.
@@ -430,20 +429,7 @@ class InferenceResultParser(CommunicationMixin):
             media_counts=media_counts or MediaCounts(),
             spec_decode_acceptance=spec_decode_acceptance,
             spec_decode_zero_step=spec_decode_zero_step,
-            finish_reason=finish_reason,
         )
-
-    def _extract_finish_reason(self, request_record: RequestRecord) -> str | None:
-        """Read the final stop reason before the raw responses are freed."""
-        extract = getattr(self.endpoint, "extract_finish_reason", None)
-        if not callable(extract) or not request_record.responses:
-            return None
-        try:
-            reason = extract(request_record)
-        except Exception as e:
-            self.debug(f"finish_reason extraction failed: {e!r}")
-            return None
-        return reason if isinstance(reason, str) else None
 
     @staticmethod
     def _extract_spec_decode_acceptance(

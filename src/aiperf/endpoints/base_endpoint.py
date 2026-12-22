@@ -125,30 +125,16 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
         """
         return False
 
-    def extract_finish_reason(self, record: RequestRecord) -> str | None:
-        """Return the server's final stop reason for the response, if any.
-
-        Exported per record by the output-length check. Endpoints without a
-        stop-reason signal return None.
-        """
-        return None
-
     @staticmethod
     def _choices_finish_reason_is_length(record: RequestRecord) -> bool:
         """OpenAI ``choices[0].finish_reason == "length"`` check, shared by the
         Chat Completions and Completions endpoints.
-        """
-        return BaseEndpoint._choices_finish_reason(record) == "length"
-
-    @staticmethod
-    def _choices_finish_reason(record: RequestRecord) -> str | None:
-        """OpenAI ``choices[0].finish_reason`` of the last finish-bearing chunk.
 
         Walks responses in reverse so a stream is decided by its last
         finish-bearing chunk (the trailing usage-only chunk has empty
         ``choices`` and is skipped) without scanning every token chunk.
         """
-        for response in reversed(record.responses or ()):
+        for response in reversed(record.responses):
             json_obj = response.get_json()
             if not isinstance(json_obj, dict):
                 continue
@@ -161,8 +147,8 @@ class BaseEndpoint(AIPerfLoggerMixin, ABC):
                 continue
             finish_reason = choices[0].get("finish_reason")
             if finish_reason is not None:
-                return str(finish_reason)
-        return None
+                return finish_reason == "length"
+        return False
 
     def process_responses(
         self,

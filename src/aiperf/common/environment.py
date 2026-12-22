@@ -146,13 +146,6 @@ class _AgentXSettings(BaseSettings):
         "support additional inference-server vocabularies (vLLM, TGI, "
         "TensorRT-LLM, ...). Empty list disables runtime detection.",
     )
-    OUTPUT_LENGTH_CHECK_WARN_ONLY: bool = Field(
-        default=False,
-        description="Downgrade the AgentX per-request output-length gate to a "
-        "warning. When true, a run over the output-length limits still exports "
-        "the output_length_check block with verdict 'warn' but is not marked "
-        "invalid and does not exit nonzero.",
-    )
     CONTEXT_OVERFLOW_RATE_LIMIT: float = Field(
         ge=0.0,
         le=1.0,
@@ -1125,37 +1118,6 @@ class _MetricsSettings(BaseSettings):
         ge=1,
         default=50,
         description="Maximum absolute token threshold for OSL mismatch. The effective threshold is min(requested_osl * pct_threshold, this value). Makes threshold tighter for large OSL values (default: 50 tokens)",
-    )
-    OUTPUT_LENGTH_GENERATED_TOLERANCE_TOKENS: int = Field(
-        ge=0,
-        default=0,
-        description="Per-request output-length check: allowed absolute difference between server usage.completion_tokens and the output cap sent on the wire before a record is marked 'short' (under ignore_eos) or 'long'. Default 0 (exact).",
-    )
-    OUTPUT_LENGTH_DELIVERED_TRAILING_TOKENS: int = Field(
-        ge=0,
-        default=2,
-        description="Per-request output-length check: when the server reports per-chunk usage, how many completion tokens may be generated after the last content chunk (stop/special tokens, a final empty delta) before the record is marked 'content_stop'.",
-    )
-    OUTPUT_LENGTH_CONTENT_TAIL_RATIO: float = Field(
-        ge=0.0,
-        le=1.0,
-        default=0.05,
-        description="Per-request output-length check: content tail (HTTP response end minus last content chunk) must exceed this fraction of the HTTP request latency, and OUTPUT_LENGTH_CONTENT_TAIL_MIN_MS, to mark the record 'content_stop'.",
-    )
-    OUTPUT_LENGTH_CONTENT_TAIL_MIN_MS: float = Field(
-        ge=0.0,
-        default=100.0,
-        description="Per-request output-length check: absolute content-tail floor in milliseconds. Both this and OUTPUT_LENGTH_CONTENT_TAIL_RATIO must be exceeded.",
-    )
-    OUTPUT_LENGTH_FIRST_CONTENT_GAP_MS: float = Field(
-        ge=0.0,
-        default=2.0,
-        description="Per-request output-length check: first content chunk minus first response byte, in milliseconds, above which the record is marked 'late_first_content'.",
-    )
-    OUTPUT_LENGTH_FIRST_BYTE_MAX_MS: float = Field(
-        ge=0.0,
-        default=10_000.0,
-        description="Per-request output-length check: the first-content gap is only scored when the first response byte arrived within this many milliseconds of the request being sent. Longer waits usually mean the server sent a keep-alive or role-only frame before prefill finished.",
     )
     TDIGEST_COMPRESSION: int = Field(
         ge=20,

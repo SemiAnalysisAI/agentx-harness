@@ -10,17 +10,9 @@ from aiperf.common.enums import MetricType
 from aiperf.common.exceptions import NoMetricValue
 from aiperf.common.messages import MetricRecordsData
 from aiperf.common.models import ParsedResponseRecord
-from aiperf.common.models.output_length_models import (
-    OutputLengthRecordCheck,
-    is_truthy_extra_input,
-)
 from aiperf.common.models.record_models import MetricRecordMetadata
 from aiperf.common.types import MetricTagT
 from aiperf.metrics.metric_dicts import MetricRecordDict
-from aiperf.metrics.output_length_check import (
-    OutputLengthThresholds,
-    evaluate_output_length,
-)
 from aiperf.post_processors.base_metrics_processor import BaseMetricsProcessor
 
 if TYPE_CHECKING:
@@ -63,29 +55,6 @@ class MetricRecordProcessor(BaseMetricsProcessor):
             )
         ]
 
-        # Per-request output-length check inputs, resolved once.
-        self._output_length_thresholds = OutputLengthThresholds.from_environment()
-        self._output_length_streaming = bool(self.run.cfg.endpoint.streaming)
-        self._output_length_ignore_eos_default = is_truthy_extra_input(
-            (self.run.cfg.endpoint.extra or {}).get("ignore_eos")
-        )
-
-    def _evaluate_output_length(
-        self, record: ParsedResponseRecord, metadata: MetricRecordMetadata
-    ) -> OutputLengthRecordCheck | None:
-        try:
-            return evaluate_output_length(
-                record,
-                phase=metadata.benchmark_phase,
-                was_cancelled=metadata.was_cancelled,
-                streaming=self._output_length_streaming,
-                ignore_eos_default=self._output_length_ignore_eos_default,
-                thresholds=self._output_length_thresholds,
-            )
-        except Exception as e:
-            self.warning(f"Error evaluating output-length check: {e!r}")
-            return None
-
     async def process_record(
         self, record: ParsedResponseRecord, metadata: MetricRecordMetadata
     ) -> MetricRecordsData:
@@ -113,6 +82,5 @@ class MetricRecordProcessor(BaseMetricsProcessor):
             metrics=record_metrics,
             trace_data=record.request.trace_data,
             spec_decode_acceptance=record.spec_decode_acceptance,
-            output_length=self._evaluate_output_length(record, metadata),
             error=record.request.error,
         )

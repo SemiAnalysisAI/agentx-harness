@@ -8,7 +8,6 @@ from pydantic import Field, SerializeAsAny, field_validator
 from aiperf.common.enums import MessageType, MetricValueTypeT
 from aiperf.common.messages.service_messages import BaseServiceMessage
 from aiperf.common.models import ErrorDetails, RecordData, RequestRecord
-from aiperf.common.models.output_length_models import OutputLengthRecordCheck
 from aiperf.common.models.record_models import MetricRecordMetadata, MetricResult
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData
@@ -52,12 +51,6 @@ class MetricRecordsData(RecordData):
         "record, carried across the ZMQ boundary so the records manager can pool "
         "its histogram and the records-trace exporter can emit it per request. "
         "None when spec decode is off or the request had no verify steps.",
-    )
-    output_length: OutputLengthRecordCheck | None = Field(
-        default=None,
-        description="Per-request output-length check result. The records "
-        "manager tallies these for the run-level output_length_check gate and "
-        "the record exporter writes them per record.",
     )
     error: ErrorDetails | None = Field(
         default=None, description="The error details if the request failed."

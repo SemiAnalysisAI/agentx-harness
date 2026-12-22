@@ -152,29 +152,6 @@ class ScenarioSpec(AIPerfBaseModel):
             "submission. None disables the post-run check."
         ),
     )
-    output_length_check_max_failure_ratio: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description=(
-            "Maximum fraction of checked profiling records whose per-request "
-            "output-length status is short, long, content_stop or unverified. "
-            "Exceeding it (strictly greater) adds output_length_check_failed "
-            "to the runtime invalid reasons and exits non-zero. None disables "
-            "the gate; the output_length_check summary is still exported."
-        ),
-    )
-    output_length_check_max_late_first_content_ratio: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description=(
-            "Maximum fraction of checked profiling records whose first content "
-            "arrived later than the first-content gap limit after the first "
-            "response byte. Exceeding it (strictly greater) fails the run the "
-            "same way. None disables this part of the gate."
-        ),
-    )
 
 
 class ScenarioViolation(AIPerfBaseModel):

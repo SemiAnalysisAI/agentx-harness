@@ -418,38 +418,6 @@ class TestSystemControllerExitScenarios:
         )
 
     @pytest.mark.asyncio
-    async def test_fatal_output_length_check_records_exit_error(
-        self, system_controller: SystemController
-    ) -> None:
-        """A failed AgentX output-length check makes the final process exit non-zero."""
-        fatal_error = ErrorDetails(
-            type="OutputLengthCheckError",
-            message="Output length check failed: content_stop share 1.00% > 0.50%.",
-        )
-        message = ProcessRecordsResultMessage(
-            service_id="records_manager",
-            results=ProcessRecordsResult(
-                results=ProfileResults(
-                    records=[],
-                    completed=0,
-                    start_ns=1,
-                    end_ns=2,
-                    runtime_submission_invalid_reasons=["output_length_check_failed"],
-                ),
-                fatal_errors=[fatal_error],
-            ),
-        )
-        system_controller._check_and_trigger_shutdown = AsyncMock()
-
-        await system_controller._on_process_records_result_message(message)
-
-        assert any(
-            item.error_details == fatal_error
-            and item.operation == "profile_results_validation"
-            for item in system_controller._exit_errors
-        )
-
-    @pytest.mark.asyncio
     async def test_fatal_validation_exports_partial_results_before_error_report(
         self, system_controller: SystemController
     ) -> None:

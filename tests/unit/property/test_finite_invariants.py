@@ -336,9 +336,6 @@ NUMERIC_BOUNDS_WHITELIST: set[str] = {
     # SweepVariation.index: zero-based index, bounded by sweep size at
     # runtime; no useful field-level upper bound.
     "SweepVariation.index",
-    # OutputLengthRecordCheck.osl_shortfall_tokens: signed by design
-    # (negative when the server generated more than the cap).
-    "OutputLengthRecordCheck.osl_shortfall_tokens",
     # SearchIteration is a dataclass not a BaseModel; not picked up.
     # AdaptiveSearchSweep.max_iterations / n_initial_points: have ge bounds.
     # MultiRunConfig.num_runs: has ge/le.

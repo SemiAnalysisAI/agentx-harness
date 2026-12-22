@@ -290,7 +290,7 @@ class MetricsSummary:
 # results format. New metrics surface in summary by adding their tag here.
 #
 # Excluded by policy (see metrics/types/*.py for the source-of-truth flags):
-#   - ``MetricFlags.INTERNAL`` (credit_drop_latency,
+#   - ``MetricFlags.INTERNAL`` (credit_drop_latency, requested_osl,
 #     min_request_timestamp, max_response_timestamp) — implementation
 #     detail, not user-facing.
 #   - ``MetricFlags.EXPERIMENTAL`` (stream_setup_latency, stream_prefill_latency,

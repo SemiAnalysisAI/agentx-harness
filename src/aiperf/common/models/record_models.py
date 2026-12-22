@@ -41,10 +41,6 @@ from aiperf.common.models.dataset_models import Turn
 from aiperf.common.models.error_models import ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.export_models import JsonMetricResult, TelemetryExportData
 from aiperf.common.models.model_endpoint_info import ModelEndpointInfo
-from aiperf.common.models.output_length_models import (
-    OutputLengthCheckSummary,
-    OutputLengthRecordCheck,
-)
 from aiperf.common.models.server_metrics_models import ServerMetricsResults
 from aiperf.common.models.spec_decode_models import SpecDecodeAcceptanceRecord
 from aiperf.common.models.trace_models import BaseTraceData, TraceDataExport
@@ -574,12 +570,6 @@ class ProfileResults(AIPerfBaseModel):
         default_factory=list,
         description="Runtime reason tags that invalidate a scenario submission.",
     )
-    output_length_check: OutputLengthCheckSummary | None = Field(
-        default=None,
-        description="Run-level per-request output-length check summary over "
-        "profiling records. Forwarded to profile_export_aiperf.json under the "
-        "``output_length_check`` key.",
-    )
     phase_records: list[PhaseProfileResults] | None = Field(
         default=None,
         description="Internal per-phase metric summaries used for phase artifacts.",
@@ -1103,26 +1093,6 @@ class RecordContext(AIPerfBaseModel):
         description="``max_tokens`` from the originating turn. Populated at record-enrichment "
         "time so the record processor reads it directly off the record without the full ``turns`` "
         "list on the wire.",
-    )
-    sent_max_tokens: int | None = Field(
-        default=None,
-        ge=0,
-        description="Output cap carried by the request body actually sent "
-        "(``max_tokens`` / ``max_completion_tokens`` / ``max_output_tokens``), "
-        "captured in ``inference_client`` after endpoint extras, raw payloads and "
-        "credit overrides were applied. For pre-encoded payload bytes it is the "
-        "dataset-index scalar built from those same bytes. The output-length "
-        "check compares against this value.",
-    )
-    sent_max_tokens_field: str | None = Field(
-        default=None,
-        description="Wire field ``sent_max_tokens`` was read from, or "
-        "``payload_index`` for pre-encoded payload bytes.",
-    )
-    sent_ignore_eos: bool | None = Field(
-        default=None,
-        description="``ignore_eos`` from the request body actually sent. None "
-        "when the body was pre-encoded bytes or carried no ``ignore_eos`` key.",
     )
     audio_duration_seconds: float | None = Field(
         default=None,
@@ -1839,11 +1809,6 @@ class ParsedResponseRecord:
     recognized the payload; or the payload was malformed and the adapter
     rejected it."""
 
-    finish_reason: str | None = None
-    """Final ``finish_reason`` (or endpoint equivalent) reported by the server.
-    Extracted by the result parser before the raw responses are freed. None when
-    the endpoint has no stop-reason signal or the server sent none."""
-
     spec_decode_zero_step: bool = False
     """True when the engine reported spec-decode stats for this request but it
     ran no verify step (``num_spec_steps == 0``). Its record is dropped, so
@@ -1977,12 +1942,6 @@ class MetricRecordInfo(AIPerfBaseModel):
         "record (histogram, per-step counts, and aggregate tallies) carried into "
         "the records trace at --export-level records. None when spec decode is off "
         "or the request had no verify steps.",
-    )
-    output_length: OutputLengthRecordCheck | None = Field(
-        default=None,
-        description="Per-request output-length check: the sent cap, finish "
-        "reason, generated and delivered token counts, content tail, first "
-        "content gap and output_length_status.",
     )
     error: ErrorDetails | None = Field(
         default=None,
