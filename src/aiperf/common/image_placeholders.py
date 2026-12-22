@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 SemiAnalysis. All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Replace a share of replayed input text with synthetic images.
 
@@ -164,6 +164,108 @@ def _fallback_encode(text: str) -> list[str]:
     return [text[i : i + step] for i in range(0, len(text), step)]
 
 
+def _placeholder_parts(
+    tokens: list,
+    picked: list[tuple[int, Resolution]],
+    message_seed: int,
+    decode: Callable[[list], str],
+) -> list[dict[str, Any]]:
+    """Cut ``picked`` worth of tokens at a seeded position; placeholders go there."""
+    removed = sum(t for t, _ in picked)
+    start = random.Random(message_seed).randint(0, len(tokens) - removed)
+    parts: list[dict[str, Any]] = []
+    if before := decode(tokens[:start]):
+        parts.append({"type": "text", "text": before})
+    for image_index, (image_tokens, (width, height)) in enumerate(picked):
+        parts.append(
+            {
+                "type": IMAGE_PLACEHOLDER_TYPE,
+                IMAGE_PLACEHOLDER_TYPE: {
+                    "width": width,
+                    "height": height,
+                    "tokens": image_tokens,
+                    "seed": _derive_seed(message_seed, image_index),
+                },
+            }
+        )
+    if after := decode(tokens[start + removed :]):
+        parts.append({"type": "text", "text": after})
+    return parts
+
+
+class _PlaceholderMarker:
+    """Walks one conversation at a time, carrying the image-token budget."""
+
+    def __init__(
+        self,
+        ratio: float,
+        seed: int,
+        sized: list[tuple[int, Resolution]],
+        tokenizer: Any | None,
+    ) -> None:
+        self.ratio = ratio
+        self.seed = seed
+        self.sized = sized
+        self.smallest = sized[-1][0]
+        self.encode: Callable[[str], list] = (
+            tokenizer.encode if tokenizer is not None else _fallback_encode
+        )
+        self.decode: Callable[[list], str] = (
+            tokenizer.decode if tokenizer is not None else "".join
+        )
+        self.stats = {"text_tokens": 0, "image_tokens": 0, "images": 0}
+        self._budget = 0.0
+        self._encoded: dict[str, list] = {}
+
+    def mark_conversation(self, conversation: Conversation) -> None:
+        self._budget = 0.0
+        # A re-rendered context repeats earlier messages; tokenize each once.
+        self._encoded = {}
+        for turn in conversation.turns:
+            messages = turn.raw_messages
+            if not messages:
+                continue
+            if turn.reset_context:
+                self._budget = 0.0
+            replaced: dict[int, list[dict[str, Any]]] = {}
+            for index, message in enumerate(messages):
+                parts = self._mark_message(message, conversation.session_id)
+                if parts is not None:
+                    replaced[index] = parts
+            if replaced:
+                # New list and dicts: loaders may share message objects between
+                # turns or forked conversations.
+                turn.raw_messages = [
+                    {**message, "content": replaced[i]} if i in replaced else message
+                    for i, message in enumerate(messages)
+                ]
+
+    def _mark_message(
+        self, message: dict[str, Any], session_id: str
+    ) -> list[dict[str, Any]] | None:
+        """Add the message to the budget; return its new parts if it spends any."""
+        content = message.get("content")
+        if not isinstance(content, str) or not content:
+            return None
+        tokens = self._encoded.get(content)
+        if tokens is None:
+            tokens = self._encoded[content] = self.encode(content)
+        self.stats["text_tokens"] += len(tokens)
+        self._budget += self.ratio * len(tokens)
+        if message.get("role") != "user" or len(tokens) <= self.smallest:
+            return None
+        # Keep at least one text token so the message never becomes image-only.
+        picked = _pick_images(self._budget, len(tokens) - 1, self.sized)
+        if not picked:
+            return None
+        removed = sum(t for t, _ in picked)
+        self._budget -= removed
+        self.stats["image_tokens"] += removed
+        self.stats["images"] += len(picked)
+        message_seed = _derive_seed(self.seed, session_id, content)
+        return _placeholder_parts(tokens, picked, message_seed, self.decode)
+
+
 def mark_image_placeholders(
     conversations: Iterable[Conversation],
     *,
@@ -192,15 +294,8 @@ def mark_image_placeholders(
     Returns totals: ``text_tokens`` (before cutting), ``image_tokens``,
     ``images``.
     """
-    stats = {"text_tokens": 0, "image_tokens": 0, "images": 0}
     if ratio <= 0:
-        return stats
-    encode: Callable[[str], list] = (
-        tokenizer.encode if tokenizer is not None else _fallback_encode
-    )
-    decode: Callable[[list], str] = (
-        tokenizer.decode if tokenizer is not None else "".join
-    )
+        return {"text_tokens": 0, "image_tokens": 0, "images": 0}
     sized = sorted(
         (
             (estimate_image_tokens(w, h, patch_size), (w, h))
@@ -209,64 +304,7 @@ def mark_image_placeholders(
         ),
         reverse=True,
     )
-    smallest = sized[-1][0]
-
+    marker = _PlaceholderMarker(ratio, seed, sized, tokenizer)
     for conversation in conversations:
-        budget = 0.0
-        # A re-rendered context repeats earlier messages; tokenize each once.
-        encoded: dict[str, list] = {}
-        for turn in conversation.turns:
-            messages = turn.raw_messages
-            if not messages:
-                continue
-            if turn.reset_context:
-                budget = 0.0
-            replaced: dict[int, list[dict[str, Any]]] = {}
-            for index, message in enumerate(messages):
-                content = message.get("content")
-                if not isinstance(content, str) or not content:
-                    continue
-                tokens = encoded.get(content)
-                if tokens is None:
-                    tokens = encoded[content] = encode(content)
-                stats["text_tokens"] += len(tokens)
-                budget += ratio * len(tokens)
-                if message.get("role") != "user" or len(tokens) <= smallest:
-                    continue
-                # Keep at least one text token so the message never becomes
-                # image-only.
-                picked = _pick_images(budget, len(tokens) - 1, sized)
-                if not picked:
-                    continue
-                removed = sum(t for t, _ in picked)
-                message_seed = _derive_seed(seed, conversation.session_id, content)
-                start = random.Random(message_seed).randint(0, len(tokens) - removed)
-                parts: list[dict[str, Any]] = []
-                if before := decode(tokens[:start]):
-                    parts.append({"type": "text", "text": before})
-                for image_index, (image_tokens, (width, height)) in enumerate(picked):
-                    parts.append(
-                        {
-                            "type": IMAGE_PLACEHOLDER_TYPE,
-                            IMAGE_PLACEHOLDER_TYPE: {
-                                "width": width,
-                                "height": height,
-                                "tokens": image_tokens,
-                                "seed": _derive_seed(message_seed, image_index),
-                            },
-                        }
-                    )
-                if after := decode(tokens[start + removed :]):
-                    parts.append({"type": "text", "text": after})
-                replaced[index] = parts
-                budget -= removed
-                stats["image_tokens"] += removed
-                stats["images"] += len(picked)
-            if replaced:
-                # New list and dicts: loaders may share message objects between
-                # turns or forked conversations.
-                turn.raw_messages = [
-                    {**message, "content": replaced[i]} if i in replaced else message
-                    for i, message in enumerate(messages)
-                ]
-    return stats
+        marker.mark_conversation(conversation)
+    return marker.stats
