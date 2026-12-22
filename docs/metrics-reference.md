@@ -736,11 +736,15 @@ image_latency = request_latency_ms / num_images
 
 **Type:** [Record Metric](#record-metrics)
 
-Estimated input tokens taken by the images of a request. Each PNG data-URL image in the wire payload counts `(width / 28) * (height / 28)` tokens (Qwen2.5-VL style 28x28 patches), read from the PNG header.
+Estimated input tokens taken by the images of a request. Each PNG data-URL image in the wire payload is priced from its pixel size, read from the PNG header, the way the model behind `--image-client` counts it.
 
 **Formula:**
 ```python
-image_input_tokens = sum(round(width / 28) * round(height / 28) for each PNG data-URL image)
+# --image-client claude_code (default): Claude resizes to fit a 2576 px edge
+# and 4784 tokens, then counts 28 px patches
+image_input_tokens = sum(ceil(w / 28) * ceil(h / 28) for each resized PNG data-URL image)
+# --image-client codex: 32 px patches at 1.2 tokens each
+image_input_tokens = sum(ceil(1.2 * ceil(w / 32) * ceil(h / 32)) for each PNG data-URL image)
 ```
 
 **Notes:**

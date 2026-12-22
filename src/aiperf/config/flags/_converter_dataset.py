@@ -280,6 +280,8 @@ _VERBATIM_DATASET_FIELDS = (
     ("image_token_ratio", "image_token_ratio", False),
     ("image_seed", "image_seed", False),
     ("image_resolution", "image_resolution", False),
+    ("image_client", "image_client", False),
+    ("image_corpus", "image_corpus", False),
 )
 
 

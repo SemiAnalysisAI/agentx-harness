@@ -12,6 +12,8 @@ from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import WhitespaceSplit
 from transformers import PreTrainedTokenizerFast
 
+from aiperf.common.image_clients import ImageClient
+from aiperf.common.image_placeholders import render_placeholder_image
 from aiperf.common.models import (
     ErrorDetails,
     ParsedResponse,
@@ -745,6 +747,53 @@ class TestMultimodalMediaCountsEndToEnd:
         assert parsed_record.media_counts.images == images_in_payload
         assert parsed_record.media_counts.audios == audios_in_payload
         assert parsed_record.media_counts.videos == videos_in_payload
+
+    @pytest.mark.parametrize(
+        ("client", "expected_tokens"),
+        [("claude_code", 2691 + 266), ("codex", 2448 + 231)],
+    )
+    async def test_media_counts_image_tokens_priced_by_image_client(
+        self,
+        setup_inference_parser,
+        mock_tokenizer,
+        sample_request_info,
+        client,
+        expected_tokens,
+    ):
+        """PNG data-URL images are priced from their pixel size by the
+        dataset's image client; other image parts add nothing."""
+        content = [
+            {"type": "text", "text": "describe"},
+            {"type": "image_url", "image_url": {"url": render_placeholder_image(1, 1920, 1080)}},
+            {"type": "image_url", "image_url": {"url": render_placeholder_image(2, 512, 384)}},
+            {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+        ]  # fmt: skip
+        payload = {
+            "model": "test-model",
+            "messages": [{"role": "user", "content": content}],
+        }
+        sample_request_info.payload_bytes = orjson.dumps(payload)
+        record = RequestRecord(
+            model_name="test-model",
+            request_info=sample_request_info,
+            start_perf_ns=1000,
+            timestamp_ns=1000,
+            end_perf_ns=2000,
+            status=200,
+            responses=[],
+        )
+        setup_inference_parser._image_client = ImageClient(client)
+        setup_inference_parser.get_tokenizer = AsyncMock(return_value=mock_tokenizer)
+        setup_inference_parser.endpoint.extract_response_data = MagicMock(
+            return_value=[
+                ParsedResponse(perf_ns=1500, data=TextResponseData(text="ok"))
+            ]
+        )
+
+        parsed_record = await setup_inference_parser.parse_request_record(record)
+
+        assert parsed_record.media_counts.images == 3
+        assert parsed_record.media_counts.image_tokens == expected_tokens
 
     @pytest.mark.parametrize(
         "nested_images,direct_images",

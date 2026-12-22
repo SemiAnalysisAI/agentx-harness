@@ -11,6 +11,11 @@ import orjson
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.enums import ExportLevel
 from aiperf.common.hooks import on_init
+from aiperf.common.image_clients import (
+    DEFAULT_IMAGE_CLIENT,
+    ImageClient,
+    image_tokens,
+)
 from aiperf.common.mixins import CommunicationMixin
 from aiperf.common.models import (
     ErrorDetails,
@@ -83,6 +88,15 @@ def _claims_request(
     )
 
 
+def _dataset_image_client(run: "BenchmarkRun") -> ImageClient:
+    """``image_client`` of the run's default dataset, or the default client."""
+    try:
+        dataset = run.cfg.get_default_dataset()
+        return ImageClient(getattr(dataset, "image_client", DEFAULT_IMAGE_CLIENT))
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return DEFAULT_IMAGE_CLIENT
+
+
 # TODO: Should we create non-tokenizer based parsers?
 class InferenceResultParser(CommunicationMixin):
     """InferenceResultParser is responsible for parsing the inference results."""
@@ -116,6 +130,8 @@ class InferenceResultParser(CommunicationMixin):
         self.disable_tokenization: bool = resolve_disable_tokenization(
             run.cfg, endpoint_meta
         )
+        # Decides how wire images are priced for image_input_tokens.
+        self._image_client: ImageClient = _dataset_image_client(run)
         self.debug(
             lambda: (
                 f"Created endpoint for {self.model_endpoint.endpoint.type}, "
@@ -246,7 +262,10 @@ class InferenceResultParser(CommunicationMixin):
         media_counts = (
             MediaCounts(
                 images=inputs.image_count,
-                image_tokens=inputs.image_tokens,
+                image_tokens=sum(
+                    image_tokens(self._image_client, width, height)
+                    for width, height in inputs.image_sizes
+                ),
                 server_counted_input=self.run.cfg.endpoint.use_server_token_count,
                 audios=inputs.audio_count,
                 videos=inputs.video_count,

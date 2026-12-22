@@ -998,6 +998,8 @@ def _settings_payload_from_run(run: BenchmarkRun) -> dict[str, object]:
             "ratio": image_token_ratio,
             "seed": dataset.image_seed,
             "resolution": dataset.image_resolution,
+            "client": str(dataset.image_client),
+            "corpus": dataset.image_corpus,
         }
 
     if system_prompt is not None:

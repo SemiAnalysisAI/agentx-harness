@@ -97,9 +97,11 @@ class ImageLatencyMetric(BaseRecordMetric[float]):
 class ImageInputTokensMetric(BaseRecordMetric[int]):
     """Estimated input tokens taken by the request's images.
 
-    Sum over the PNG data-URL images in the wire payload of
-    ``(width / 28) * (height / 28)`` (Qwen2.5-VL style 28x28 patches). An
-    estimate: the model's own image tokenization decides the real count.
+    Sum over the PNG data-URL images in the wire payload, each priced from
+    its pixel size the way the dataset's ``image_client`` model counts it:
+    ``ceil(w / 28) * ceil(h / 28)`` after Claude's resize limits for
+    ``claude_code``, 1.2 tokens per 32 px patch for ``codex``. An estimate:
+    the serving model's own image tokenization decides the real count.
     """
 
     tag = "image_input_tokens"

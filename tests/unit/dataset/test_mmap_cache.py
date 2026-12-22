@@ -333,7 +333,7 @@ class TestComputeCacheKey:
 
     def test_image_token_ratio_changes_key_only_when_on(self, tmp_path: Path) -> None:
         # Placeholders are cut into the cached messages at load, so ratio,
-        # seed and resolution must key the cache. An explicit ratio of 0 must
+        # seed, resolution, client and corpus must key the cache. An explicit ratio of 0 must
         # keep the key a run without the flag gets.
         from aiperf.plugin.enums import CustomDatasetType
 
@@ -363,8 +363,11 @@ class TestComputeCacheKey:
             _key(image_token_ratio=0.10),
             _key(image_token_ratio=0.05, image_seed=7),
             _key(image_token_ratio=0.05, image_resolution="448x448"),
+            _key(image_token_ratio=0.05, image_client="codex"),
+            _key(image_token_ratio=0.05, image_corpus="some-org/some-corpus"),
         }
-        assert len(keys) == 5
+        assert len(keys) == 7
+        assert _key(image_token_ratio=0.0, image_client="codex") == base
 
     def test_settings_payload_key_set_is_frozen(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

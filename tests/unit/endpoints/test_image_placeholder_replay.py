@@ -25,6 +25,10 @@ def chat_endpoint():
     return create_endpoint_with_mock_transport(ChatEndpoint, ep_info)
 
 
+# One 256-token size: short test turns still take images.
+_MIX = [((448, 448), 1.0)]
+
+
 def _turns() -> list[Turn]:
     return [
         Turn(raw_messages=[{"role": "user", "content": "word " * 9000}]),
@@ -39,7 +43,7 @@ def _turns() -> list[Turn]:
 
 def test_build_messages_placeholders_reach_wire_as_image_url(chat_endpoint):
     conversation = Conversation(session_id="conv", turns=_turns())
-    stats = mark_image_placeholders([conversation], ratio=0.05)
+    stats = mark_image_placeholders([conversation], ratio=0.05, mix=_MIX)
     assert stats["images"] > 0
 
     messages = chat_endpoint.build_messages(conversation.turns)
@@ -64,7 +68,7 @@ def test_build_messages_placeholders_reach_wire_as_image_url(chat_endpoint):
 
 def test_build_messages_history_prefix_identical_across_requests(chat_endpoint):
     conversation = Conversation(session_id="conv", turns=_turns())
-    mark_image_placeholders([conversation], ratio=0.05)
+    mark_image_placeholders([conversation], ratio=0.05, mix=_MIX)
 
     first = chat_endpoint.build_messages(conversation.turns[:1])
     second = chat_endpoint.build_messages(conversation.turns)

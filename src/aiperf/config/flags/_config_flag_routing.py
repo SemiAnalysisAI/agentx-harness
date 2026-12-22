@@ -152,6 +152,8 @@ _ROUTED_OUTSIDE_SECTIONS: frozenset[str] = frozenset(
         "image_token_ratio",
         "image_seed",
         "image_resolution",
+        "image_client",
+        "image_corpus",
         # baseten_trace dataset knobs carried by _VERBATIM_DATASET_FIELDS;
         # against another format they raise rather than drop
         "force_min_tokens",
@@ -242,6 +244,8 @@ DATASET_FIELDS_OUTSIDE_INPUT: frozenset[str] = frozenset(
     {
         "end_conversation_on_truncation",
         "force_min_tokens",
+        "image_client",
+        "image_corpus",
         "image_resolution",
         "image_seed",
         "image_token_ratio",

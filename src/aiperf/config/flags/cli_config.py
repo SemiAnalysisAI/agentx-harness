@@ -60,6 +60,8 @@ from aiperf.common.enums import (
     VideoFormat,
     VideoSynthType,
 )
+from aiperf.common.image_clients import ImageClient
+from aiperf.common.image_placeholders import DEFAULT_IMAGE_RESOLUTIONS
 from aiperf.config.artifacts import OutputDefaults
 from aiperf.config.base import BaseConfig
 from aiperf.config.cli_parameter import CLIParameter, Groups
@@ -2009,7 +2011,7 @@ class CLIConfig(BaseConfig):
             ge=0.0,
             le=0.5,
             description="Share of each replayed conversation's input text tokens to "
-            "replace with synthetic images, e.g. `0.05` for 5%. At dataset load the "
+            "replace with images, e.g. `0.05` for 5%. At dataset load the "
             "text is cut from user messages and image placeholders of the same "
             "estimated token count are left in its place; at request time each "
             "placeholder becomes an OpenAI `image_url` content part with a PNG data "
@@ -2027,7 +2029,8 @@ class CLIConfig(BaseConfig):
         int | None,
         Field(
             default=None,
-            description="Seed for `--image-token-ratio` image placement and pixels. "
+            description="Seed for `--image-token-ratio` image placement, image "
+            "choice and synthetic pixels. "
             "The same seed gives the same images at the same positions. "
             "Default: `42`. Maps to the dataset's ``image_seed``.",
         ),
@@ -2041,14 +2044,50 @@ class CLIConfig(BaseConfig):
         str | None,
         Field(
             default=None,
-            description="Comma-separated `WIDTHxHEIGHT` sizes `--image-token-ratio` "
-            "draws images from, largest first until the token budget is spent. "
-            "Estimated tokens per image are `(width/28)*(height/28)` (Qwen2.5-VL "
-            "style 28x28 patches). Default: `448x448,896x896,1344x1344`. "
-            "Maps to the dataset's ``image_resolution``.",
+            description="Comma-separated `WIDTHxHEIGHT[:WEIGHT]` source screenshot "
+            "sizes `--image-token-ratio` draws images from. The weight is the "
+            "relative draw frequency and defaults to 1. With `--image-corpus`, "
+            "only corpus images of these sizes are used. "
+            f"Default: `{DEFAULT_IMAGE_RESOLUTIONS}` (window crops up to 16-inch "
+            "laptop panels). Maps to the dataset's ``image_resolution``.",
         ),
         CLIParameter(
             name=("--image-resolution",),
+            group=Groups.IMAGE_INPUT,
+        ),
+    ] = None
+
+    image_client: Annotated[
+        ImageClient | None,
+        Field(
+            default=None,
+            description="Coding agent whose image handling `--image-token-ratio` "
+            "imitates. It decides the size each source image is sent at and the "
+            "token estimate. `claude_code` fits the image inside 2000x2000 and "
+            "counts `ceil(w/28)*ceil(h/28)` tokens after Claude's resize limits "
+            "(2576 px edge, 4784 tokens). `codex` sends the image unchanged up to "
+            "6000 px and 10,000 32 px patches and counts 1.2 tokens per patch. "
+            "Default: `claude_code`. Maps to the dataset's ``image_client``.",
+        ),
+        CLIParameter(
+            name=("--image-client",),
+            group=Groups.IMAGE_INPUT,
+        ),
+    ] = None
+
+    image_corpus: Annotated[
+        str | None,
+        Field(
+            default=None,
+            description="Image corpus `--image-token-ratio` takes its images from: "
+            "a local folder or a Hugging Face dataset id. The folder holds PNG "
+            "files and a `metadata.jsonl` or `metadata.parquet` with `file_name`, "
+            "`source_w` and `source_h` per image. Images are resized to the size "
+            "`--image-client` sends. Default: unset, which renders synthetic "
+            "colour-cell images. Maps to the dataset's ``image_corpus``.",
+        ),
+        CLIParameter(
+            name=("--image-corpus",),
             group=Groups.IMAGE_INPUT,
         ),
     ] = None

@@ -1112,16 +1112,25 @@ How source images are selected from finite image sources selected by `--image-so
 
 #### `--image-token-ratio` `<float>`
 
-Share of each replayed conversation's input text tokens to replace with synthetic images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
+Share of each replayed conversation's input text tokens to replace with images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
 <br/>_Constraints: ≥ 0.0, ≤ 0.5_
 
 #### `--image-seed` `<int>`
 
-Seed for `--image-token-ratio` image placement and pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
+Seed for `--image-token-ratio` image placement, image choice and synthetic pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
 
 #### `--image-resolution` `<str>`
 
-Comma-separated `WIDTHxHEIGHT` sizes `--image-token-ratio` draws images from, largest first until the token budget is spent. Estimated tokens per image are `(width/28)*(height/28)` (Qwen2.5-VL style 28x28 patches). Default: `448x448,896x896,1344x1344`. Maps to the dataset's ``image_resolution``.
+Comma-separated `WIDTHxHEIGHT[:WEIGHT]` source screenshot sizes `--image-token-ratio` draws images from. The weight is the relative draw frequency and defaults to 1. With `--image-corpus`, only corpus images of these sizes are used. Default: `512x384:6,800x600:10,1024x768:8,1280x720:8,1280x800:10,1920x1080:22,2560x1440:12,2880x1800:6,3024x1964:10,3456x2234:8` (window crops up to 16-inch laptop panels). Maps to the dataset's ``image_resolution``.
+
+#### `--image-client` `<str>`
+
+Coding agent whose image handling `--image-token-ratio` imitates. It decides the size each source image is sent at and the token estimate. `claude_code` fits the image inside 2000x2000 and counts `ceil(w/28)*ceil(h/28)` tokens after Claude's resize limits (2576 px edge, 4784 tokens). `codex` sends the image unchanged up to 6000 px and 10,000 32 px patches and counts 1.2 tokens per patch. Default: `claude_code`. Maps to the dataset's ``image_client``.
+<br/>_Choices: [`claude_code`, `codex`]_
+
+#### `--image-corpus` `<str>`
+
+Image corpus `--image-token-ratio` takes its images from: a local folder or a Hugging Face dataset id. The folder holds PNG files and a `metadata.jsonl` or `metadata.parquet` with `file_name`, `source_w` and `source_h` per image. Images are resized to the size `--image-client` sends. Default: unset, which renders synthetic colour-cell images. Maps to the dataset's ``image_corpus``.
 
 ### Video Input
 
@@ -2832,16 +2841,25 @@ How source images are selected from finite image sources selected by `--image-so
 
 #### `--image-token-ratio` `<float>`
 
-Share of each replayed conversation's input text tokens to replace with synthetic images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
+Share of each replayed conversation's input text tokens to replace with images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
 <br/>_Constraints: ≥ 0.0, ≤ 0.5_
 
 #### `--image-seed` `<int>`
 
-Seed for `--image-token-ratio` image placement and pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
+Seed for `--image-token-ratio` image placement, image choice and synthetic pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
 
 #### `--image-resolution` `<str>`
 
-Comma-separated `WIDTHxHEIGHT` sizes `--image-token-ratio` draws images from, largest first until the token budget is spent. Estimated tokens per image are `(width/28)*(height/28)` (Qwen2.5-VL style 28x28 patches). Default: `448x448,896x896,1344x1344`. Maps to the dataset's ``image_resolution``.
+Comma-separated `WIDTHxHEIGHT[:WEIGHT]` source screenshot sizes `--image-token-ratio` draws images from. The weight is the relative draw frequency and defaults to 1. With `--image-corpus`, only corpus images of these sizes are used. Default: `512x384:6,800x600:10,1024x768:8,1280x720:8,1280x800:10,1920x1080:22,2560x1440:12,2880x1800:6,3024x1964:10,3456x2234:8` (window crops up to 16-inch laptop panels). Maps to the dataset's ``image_resolution``.
+
+#### `--image-client` `<str>`
+
+Coding agent whose image handling `--image-token-ratio` imitates. It decides the size each source image is sent at and the token estimate. `claude_code` fits the image inside 2000x2000 and counts `ceil(w/28)*ceil(h/28)` tokens after Claude's resize limits (2576 px edge, 4784 tokens). `codex` sends the image unchanged up to 6000 px and 10,000 32 px patches and counts 1.2 tokens per patch. Default: `claude_code`. Maps to the dataset's ``image_client``.
+<br/>_Choices: [`claude_code`, `codex`]_
+
+#### `--image-corpus` `<str>`
+
+Image corpus `--image-token-ratio` takes its images from: a local folder or a Hugging Face dataset id. The folder holds PNG files and a `metadata.jsonl` or `metadata.parquet` with `file_name`, `source_w` and `source_h` per image. Images are resized to the size `--image-client` sends. Default: unset, which renders synthetic colour-cell images. Maps to the dataset's ``image_corpus``.
 
 ### Video Input
 
@@ -4547,16 +4565,25 @@ How source images are selected from finite image sources selected by `--image-so
 
 #### `--image-token-ratio` `<float>`
 
-Share of each replayed conversation's input text tokens to replace with synthetic images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
+Share of each replayed conversation's input text tokens to replace with images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
 <br/>_Constraints: ≥ 0.0, ≤ 0.5_
 
 #### `--image-seed` `<int>`
 
-Seed for `--image-token-ratio` image placement and pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
+Seed for `--image-token-ratio` image placement, image choice and synthetic pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
 
 #### `--image-resolution` `<str>`
 
-Comma-separated `WIDTHxHEIGHT` sizes `--image-token-ratio` draws images from, largest first until the token budget is spent. Estimated tokens per image are `(width/28)*(height/28)` (Qwen2.5-VL style 28x28 patches). Default: `448x448,896x896,1344x1344`. Maps to the dataset's ``image_resolution``.
+Comma-separated `WIDTHxHEIGHT[:WEIGHT]` source screenshot sizes `--image-token-ratio` draws images from. The weight is the relative draw frequency and defaults to 1. With `--image-corpus`, only corpus images of these sizes are used. Default: `512x384:6,800x600:10,1024x768:8,1280x720:8,1280x800:10,1920x1080:22,2560x1440:12,2880x1800:6,3024x1964:10,3456x2234:8` (window crops up to 16-inch laptop panels). Maps to the dataset's ``image_resolution``.
+
+#### `--image-client` `<str>`
+
+Coding agent whose image handling `--image-token-ratio` imitates. It decides the size each source image is sent at and the token estimate. `claude_code` fits the image inside 2000x2000 and counts `ceil(w/28)*ceil(h/28)` tokens after Claude's resize limits (2576 px edge, 4784 tokens). `codex` sends the image unchanged up to 6000 px and 10,000 32 px patches and counts 1.2 tokens per patch. Default: `claude_code`. Maps to the dataset's ``image_client``.
+<br/>_Choices: [`claude_code`, `codex`]_
+
+#### `--image-corpus` `<str>`
+
+Image corpus `--image-token-ratio` takes its images from: a local folder or a Hugging Face dataset id. The folder holds PNG files and a `metadata.jsonl` or `metadata.parquet` with `file_name`, `source_w` and `source_h` per image. Images are resized to the size `--image-client` sends. Default: unset, which renders synthetic colour-cell images. Maps to the dataset's ``image_corpus``.
 
 ### Video Input
 
@@ -6769,16 +6796,25 @@ How source images are selected from finite image sources selected by `--image-so
 
 #### `--image-token-ratio` `<float>`
 
-Share of each replayed conversation's input text tokens to replace with synthetic images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
+Share of each replayed conversation's input text tokens to replace with images, e.g. `0.05` for 5%. At dataset load the text is cut from user messages and image placeholders of the same estimated token count are left in its place; at request time each placeholder becomes an OpenAI `image_url` content part with a PNG data URL. Input length stays about the same. Applies to datasets that replay pre-rendered messages (trace replay, including `--scenario agentx`). Default: `0` (off). Maps to the dataset's ``image_token_ratio``.
 <br/>_Constraints: ≥ 0.0, ≤ 0.5_
 
 #### `--image-seed` `<int>`
 
-Seed for `--image-token-ratio` image placement and pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
+Seed for `--image-token-ratio` image placement, image choice and synthetic pixels. The same seed gives the same images at the same positions. Default: `42`. Maps to the dataset's ``image_seed``.
 
 #### `--image-resolution` `<str>`
 
-Comma-separated `WIDTHxHEIGHT` sizes `--image-token-ratio` draws images from, largest first until the token budget is spent. Estimated tokens per image are `(width/28)*(height/28)` (Qwen2.5-VL style 28x28 patches). Default: `448x448,896x896,1344x1344`. Maps to the dataset's ``image_resolution``.
+Comma-separated `WIDTHxHEIGHT[:WEIGHT]` source screenshot sizes `--image-token-ratio` draws images from. The weight is the relative draw frequency and defaults to 1. With `--image-corpus`, only corpus images of these sizes are used. Default: `512x384:6,800x600:10,1024x768:8,1280x720:8,1280x800:10,1920x1080:22,2560x1440:12,2880x1800:6,3024x1964:10,3456x2234:8` (window crops up to 16-inch laptop panels). Maps to the dataset's ``image_resolution``.
+
+#### `--image-client` `<str>`
+
+Coding agent whose image handling `--image-token-ratio` imitates. It decides the size each source image is sent at and the token estimate. `claude_code` fits the image inside 2000x2000 and counts `ceil(w/28)*ceil(h/28)` tokens after Claude's resize limits (2576 px edge, 4784 tokens). `codex` sends the image unchanged up to 6000 px and 10,000 32 px patches and counts 1.2 tokens per patch. Default: `claude_code`. Maps to the dataset's ``image_client``.
+<br/>_Choices: [`claude_code`, `codex`]_
+
+#### `--image-corpus` `<str>`
+
+Image corpus `--image-token-ratio` takes its images from: a local folder or a Hugging Face dataset id. The folder holds PNG files and a `metadata.jsonl` or `metadata.parquet` with `file_name`, `source_w` and `source_h` per image. Images are resized to the size `--image-client` sends. Default: unset, which renders synthetic colour-cell images. Maps to the dataset's ``image_corpus``.
 
 ### Video Input
 

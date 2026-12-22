@@ -15,7 +15,7 @@ from aiperf.common.enums import (
 )
 from aiperf.common.image_placeholders import (
     mark_image_placeholders,
-    parse_image_resolutions,
+    parse_image_mix,
 )
 from aiperf.common.mixins import AIPerfLoggerMixin
 from aiperf.common.models import Conversation, Turn
@@ -598,7 +598,9 @@ class BaseDatasetComposer(AIPerfLoggerMixin, ABC):
             conversations,
             ratio=ratio,
             seed=self._dataset.image_seed,
-            resolutions=parse_image_resolutions(self._dataset.image_resolution),
+            mix=parse_image_mix(self._dataset.image_resolution),
+            client=self._dataset.image_client,
+            corpus=self._dataset.image_corpus,
             tokenizer=self.tokenizer,
         )
         if not stats["images"]:
@@ -608,10 +610,15 @@ class BaseDatasetComposer(AIPerfLoggerMixin, ABC):
             )
             return
         share = stats["image_tokens"] / stats["text_tokens"]
+        sizes = ", ".join(
+            f"{width}x{height}: {count}"
+            for (width, height), count in sorted(stats["sizes"].items())
+        )
         self.info(
             f"Marked {stats['images']:,} image placeholders "
             f"({stats['image_tokens']:,} estimated image tokens, {share:.2%} of "
-            f"{stats['text_tokens']:,} dataset text tokens)"
+            f"{stats['text_tokens']:,} dataset text tokens; client "
+            f"{self._dataset.image_client}; source sizes {sizes})"
         )
 
     def _inject_custom_system_prompt(self, conversations: list[Conversation]) -> None:
