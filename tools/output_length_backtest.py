@@ -119,8 +119,16 @@ def scan(
         end = _value(record, "full_response_request_latency")
         end_tag = "full_response_request_latency"
         if end is None:
+            # http_req_duration covers sending + waiting + receiving; add the
+            # connection phases before it so both ends are measured from start.
             end = _value(record, "http_req_duration")
             end_tag = "http_req_duration"
+            if end is not None:
+                end += sum(
+                    v
+                    for tag in _PRE_FIRST_BYTE_PHASES
+                    if tag != "http_req_sending" and (v := _value(record, tag))
+                )
         if last_content is not None and end is not None and end > 0:
             result.end_source.add(end_tag)
             tail = end - last_content
