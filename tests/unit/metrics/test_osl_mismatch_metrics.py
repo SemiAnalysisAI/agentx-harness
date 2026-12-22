@@ -141,7 +141,7 @@ class TestRequestedOSLMetric:
         """Test that the metric has the correct flags."""
         assert RequestedOSLMetric.has_flags(MetricFlags.PRODUCES_TOKENS_ONLY)
         assert RequestedOSLMetric.console_group == MetricConsoleGroup.NONE
-        assert RequestedOSLMetric.has_flags(MetricFlags.INTERNAL)
+        assert not RequestedOSLMetric.has_flags(MetricFlags.INTERNAL)
 
 
 class TestOSLMismatchDiffMetric:

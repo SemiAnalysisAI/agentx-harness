@@ -11,6 +11,7 @@ from pydantic import ConfigDict, Field, NonNegativeInt
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.branch_stats import BranchStats
 from aiperf.common.models.error_models import ErrorDetailsCount
+from aiperf.common.models.output_length_models import OutputLengthCheckSummary
 from aiperf.config.config import BenchmarkConfig
 from aiperf.gpu_telemetry.constants import UNKNOWN_GPU_TELEMETRY_PLATFORM
 
@@ -410,6 +411,14 @@ class JsonExportData(AIPerfBaseModel):
         default=None,
         description="Metrics computed from warmup-phase requests only. Profiling "
         "metrics remain in the top-level metric fields.",
+    )
+    output_length_check: OutputLengthCheckSummary | None = Field(
+        default=None,
+        description="Per-request output-length check over profiling records: "
+        "counts by output_length_status, failure and late-first-content shares, "
+        "delivered-side signal used, thresholds and verdict. A 'fail' verdict "
+        "also adds output_length_check_failed to "
+        "runtime_submission_invalid_reasons.",
     )
     pooled_spec_decode_acceptance_histogram: (
         dict[NonNegativeInt, NonNegativeInt] | None

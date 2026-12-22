@@ -19,6 +19,7 @@ from aiperf.common.models import (
     RequestInfo,
     RequestRecord,
 )
+from aiperf.common.models.output_length_models import is_truthy_extra_input
 from aiperf.common.redact import redact_headers
 from aiperf.endpoints.payload_extraction import count_choices
 from aiperf.plugin import plugins
@@ -78,6 +79,52 @@ def with_request_id(
         return payload
     decoded[field] = request_id
     return decoded
+
+
+_SENT_MAX_TOKEN_KEYS: tuple[str, ...] = (
+    "max_completion_tokens",
+    "max_tokens",
+    "max_output_tokens",
+)
+"""Wire-body output-cap keys, in the order a server resolves them.
+
+OpenAI-compatible servers give ``max_completion_tokens`` precedence over the
+legacy ``max_tokens`` when both are present."""
+
+
+def _capture_sent_output_cap(
+    request_info: RequestInfo, payload: dict[str, Any] | bytes
+) -> None:
+    """Record the output cap and ignore_eos carried by the body being sent.
+
+    This is the golden output length for the per-request output-length check.
+    It is read after endpoint extras, ``extra_body``, raw dataset payloads and
+    credit ``max_tokens_override`` have been applied, so it matches the wire.
+    Pre-encoded payload bytes are not decoded (they can be megabytes); for them
+    the cap comes from the dataset index, which was built from the same bytes.
+    """
+    if isinstance(payload, dict):
+        for key in _SENT_MAX_TOKEN_KEYS:
+            value = payload.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                request_info.sent_max_tokens = value
+                request_info.sent_max_tokens_field = key
+                break
+        else:
+            request_info.sent_max_tokens = None
+            request_info.sent_max_tokens_field = None
+        ignore_eos = payload.get("ignore_eos")
+        request_info.sent_ignore_eos = (
+            None if ignore_eos is None else is_truthy_extra_input(ignore_eos)
+        )
+        return
+    last_turn = request_info.turns[-1] if request_info.turns else None
+    max_tokens = last_turn.max_tokens if last_turn is not None else None
+    request_info.sent_max_tokens = max_tokens
+    request_info.sent_max_tokens_field = (
+        "payload_index" if max_tokens is not None else None
+    )
+    request_info.sent_ignore_eos = None
 
 
 class InferenceClient(AIPerfLifecycleMixin):
@@ -174,6 +221,7 @@ class InferenceClient(AIPerfLifecycleMixin):
         # build the FormData. Pre-dumped bytes would be sent verbatim as JSON
         # and the server's form parser would reject them (422, prompt=null).
         wire_payload: dict[str, Any] | bytes = formatted_payload
+        _capture_sent_output_cap(request_info, formatted_payload)
         if isinstance(formatted_payload, dict):
             request_info.num_choices = count_choices(formatted_payload)
             encoded = orjson.dumps(formatted_payload)

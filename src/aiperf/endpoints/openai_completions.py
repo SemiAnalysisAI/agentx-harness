@@ -120,6 +120,9 @@ class CompletionsEndpoint(BaseEndpoint):
         """True when the final ``choices[0].finish_reason`` is ``"length"``."""
         return self._choices_finish_reason_is_length(record)
 
+    def extract_finish_reason(self, record: RequestRecord) -> str | None:
+        return self._choices_finish_reason(record)
+
     def extract_completions_response_data(
         self, json_obj: JsonObject
     ) -> BaseResponseData | None:

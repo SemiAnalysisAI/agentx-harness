@@ -648,11 +648,18 @@ def apply_max_tokens_to_wire_payload(
 
 
 def _resolve_turn_max_tokens(turn: Turn) -> int | None:
-    """Prefer Turn.max_tokens; fall back to wire-body keys in raw_payload."""
-    if turn.max_tokens is not None:
-        return turn.max_tokens
+    """Prefer the cap in raw_payload (the bytes that go on the wire); fall back
+    to Turn.max_tokens when the raw payload carries none.
+
+    PAYLOAD_BYTES workers replay raw_payload verbatim, so the wire value is the
+    cap the server actually receives and is what the output-length check uses
+    as its golden value.
+    """
     raw = turn.raw_payload
-    return max_tokens_from_wire_payload(raw if isinstance(raw, dict) else None)
+    wire = max_tokens_from_wire_payload(raw if isinstance(raw, dict) else None)
+    if wire is not None:
+        return wire
+    return turn.max_tokens
 
 
 def turn_from_payload_turn(entry: PayloadTurnData) -> Turn:

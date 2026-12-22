@@ -30,14 +30,18 @@ class RequestedOSLMetric(BaseRecordMetric[int]):
     Metric for extracting the requested output sequence length (max_tokens) from a record.
 
     This captures the max_tokens value that was sent to the server, which represents
-    the desired output sequence length for the request.
+    the desired output sequence length for the request. It prefers the cap read
+    from the request body at send time (``sent_max_tokens``, after endpoint
+    extras and credit overrides) and falls back to the dispatched turn's
+    ``max_tokens``. Exported per record so downstream checks can compare it
+    against generated and delivered token counts.
     """
 
     tag = "requested_osl"
     header = "Requested OSL"
     short_header = "Req OSL"
     unit = GenericMetricUnit.TOKENS
-    flags = MetricFlags.PRODUCES_TOKENS_ONLY | MetricFlags.INTERNAL
+    flags = MetricFlags.PRODUCES_TOKENS_ONLY
     console_group = MetricConsoleGroup.NONE
     required_metrics = None
 
@@ -59,7 +63,9 @@ class RequestedOSLMetric(BaseRecordMetric[int]):
         # ``request_info.turns`` is dropped before the ZMQ hop to the record
         # processor (see ``inference_client._finalize_request_record``), so the
         # last turn's ``max_tokens`` is hoisted onto ``RequestInfo`` itself.
-        max_tokens = request_info.max_tokens
+        max_tokens = getattr(request_info, "sent_max_tokens", None)
+        if max_tokens is None:
+            max_tokens = request_info.max_tokens
         if max_tokens is None:
             raise NoMetricValue("max_tokens not set in request (--osl not used).")
 

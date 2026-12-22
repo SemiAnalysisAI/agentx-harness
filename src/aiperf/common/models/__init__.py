@@ -63,6 +63,12 @@ from aiperf.common.models.network_latency_models import (
     NetworkLatencySample,
     NetworkLatencyTargetSummary,
 )
+from aiperf.common.models.output_length_models import (
+    OutputLengthCheckSummary,
+    OutputLengthRecordCheck,
+    OutputLengthStatus,
+    OutputLengthThresholdsInfo,
+)
 from aiperf.common.models.prerequisites import TurnPrerequisite
 from aiperf.common.models.progress_models import (
     WorkerGroupStats,
@@ -232,6 +238,10 @@ __all__ = [
     "NetworkLatencyResults",
     "NetworkLatencySample",
     "NetworkLatencyTargetSummary",
+    "OutputLengthCheckSummary",
+    "OutputLengthRecordCheck",
+    "OutputLengthStatus",
+    "OutputLengthThresholdsInfo",
     "ParsedResponse",
     "ParsedResponseRecord",
     "PhaseRecordsStats",

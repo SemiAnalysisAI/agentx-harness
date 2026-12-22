@@ -249,6 +249,10 @@ class MetricsJsonExporter(MetricsBaseExporter):
             if value is not None:
                 setattr(export_data, field, value)
 
+        output_length_check = getattr(self._results, "output_length_check", None)
+        if output_length_check is not None:
+            export_data.output_length_check = output_length_check
+
         spec_decode_histogram = getattr(
             self._results, "pooled_spec_decode_acceptance_histogram", None
         )

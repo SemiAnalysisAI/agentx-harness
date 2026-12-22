@@ -38,6 +38,8 @@ INFERENCEX_AGENTX_MVP = ScenarioSpec(
     forbid_inter_turn_delay_cap=True,
     require_cache_bust=CacheBustTarget.FIRST_TURN_PREFIX,
     minimum_profile_metric_coverage_ratio=0.95,
+    output_length_check_max_failure_ratio=0.005,
+    output_length_check_max_late_first_content_ratio=0.02,
 )
 
 

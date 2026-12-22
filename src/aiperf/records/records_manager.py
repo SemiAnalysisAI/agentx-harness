@@ -74,6 +74,11 @@ from aiperf.common.models import (
     TimesliceResult,
     WorkerProcessingStats,
 )
+from aiperf.common.models.output_length_models import (
+    OutputLengthCheckSummary,
+    OutputLengthRecordCheck,
+    OutputLengthStatus,
+)
 from aiperf.common.results_markers import CHECKPOINTS_DIR_NAME
 from aiperf.common.scenario.registry import get_scenario
 from aiperf.common.types import MetricTagT
@@ -92,6 +97,12 @@ from aiperf.metrics.accumulator_models import AccumulatorMetricsSummary
 from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
+)
+from aiperf.metrics.output_length_check import (
+    OUTPUT_LENGTH_CHECK_ERROR,
+    OUTPUT_LENGTH_CHECK_FAILED_REASON,
+    OutputLengthTally,
+    OutputLengthThresholds,
 )
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
@@ -923,6 +934,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
             CreditPhase.WARMUP: 0,
             CreditPhase.PROFILING: 0,
         }
+        # Run-level tally of per-request output-length checks (profiling only).
+        self._output_length_tally = OutputLengthTally()
 
         self._gpu_telemetry_accumulator: GPUTelemetryAccumulatorProtocol | None = None
 
@@ -1219,6 +1232,112 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 CreditPhase.PROFILING, cancelled=True, error=e
             )
 
+    def _tally_output_length(
+        self, record_data: MetricRecordsData, phase: CreditPhase
+    ) -> None:
+        """Add one profiling record's output-length check to the run tally."""
+        if phase != CreditPhase.PROFILING:
+            return
+        tally = getattr(self, "_output_length_tally", None)
+        if not isinstance(tally, OutputLengthTally):
+            return
+        check = record_data.output_length
+        if check is None:
+            # Error records synthesized by the record processor, or a check that
+            # raised: count them so the summary totals stay reconcilable.
+            check = OutputLengthRecordCheck(
+                output_length_status=OutputLengthStatus.EXCLUDED
+                if record_data.error is not None or record_data.metadata.was_cancelled
+                else OutputLengthStatus.UNVERIFIED,
+                status_reason="error"
+                if record_data.error is not None
+                else "cancelled"
+                if record_data.metadata.was_cancelled
+                else "not_evaluated",
+            )
+        tally.add(check)
+
+    def _validate_output_length_check(
+        self,
+        phase: CreditPhase,
+        cancelled: bool,
+    ) -> tuple[OutputLengthCheckSummary | None, list[ErrorDetails]]:
+        """Summarize the per-request output-length check and apply the gate.
+
+        The gate applies only when the run's scenario sets an output-length
+        limit (the AgentX scenarios). Other runs get the summary and a warning
+        when over the default limits. ``AIPERF_AGENTX_OUTPUT_LENGTH_CHECK_WARN_ONLY``
+        downgrades a gated failure to a warning. Cancelled runs are summarized
+        but never gated.
+        """
+        if phase != CreditPhase.PROFILING:
+            return None, []
+        tally = getattr(self, "_output_length_tally", None)
+        if not isinstance(tally, OutputLengthTally):
+            return None, []
+
+        max_failure_ratio: float | None = None
+        max_late_ratio: float | None = None
+        scenario_name = self.run.cfg.scenario
+        if scenario_name is not None and not cancelled:
+            scenario_spec = get_scenario(scenario_name)
+            max_failure_ratio = scenario_spec.output_length_check_max_failure_ratio
+            max_late_ratio = (
+                scenario_spec.output_length_check_max_late_first_content_ratio
+            )
+        warn_only = bool(Environment.AGENTX.OUTPUT_LENGTH_CHECK_WARN_ONLY)
+        summary = tally.summarize(
+            thresholds=OutputLengthThresholds.from_environment(),
+            max_failure_ratio=max_failure_ratio,
+            max_late_first_content_ratio=max_late_ratio,
+            warn_only=warn_only,
+        )
+
+        counts = ", ".join(
+            f"{status}={count}"
+            for status, count in summary.status_counts.items()
+            if count
+        )
+        if summary.verdict == "pass":
+            self.info(
+                f"Output-length check passed: {summary.checked_records} checked "
+                f"({counts}); signal={summary.signal}."
+            )
+            return summary, []
+        if summary.verdict == "no_data":
+            self.warning(
+                "Output-length check has no verifiable records "
+                f"({counts or 'no profiling records'}); not gated."
+            )
+            return summary, []
+
+        message = (
+            "Per-request output-length check "
+            f"{'failed' if summary.verdict == 'fail' else 'warning'}: "
+            + "; ".join(summary.failure_reasons)
+            + ". The client did not receive what the server reports generating; "
+            "check server reasoning/tool-call parser streaming."
+        )
+        if summary.verdict == "warn":
+            suffix = (
+                " (downgraded by AIPERF_AGENTX_OUTPUT_LENGTH_CHECK_WARN_ONLY)"
+                if summary.gated
+                else ""
+            )
+            self.warning(message + suffix)
+            return summary, []
+        self.error(message)
+        return summary, [
+            ErrorDetails(
+                type=OUTPUT_LENGTH_CHECK_ERROR,
+                message=message,
+                details={
+                    ERROR_FATAL_DETAIL_KEY: True,
+                    "output_length_check": summary.model_dump(mode="json"),
+                },
+            )
+        ]
+
     def _maybe_hint_missing_cache_reporting(
         self, record_data: MetricRecordsData
     ) -> None:
@@ -1267,6 +1386,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         for record in message.records:
             if isinstance(record, MetricRecordsData):
                 self._maybe_hint_missing_cache_reporting(record)
+                self._tally_output_length(record, phase)
             dispatch_errors.extend(await self._dispatch_record(record))
 
         self._records_tracker.update_from_request(message.metadata, message.error)
@@ -2817,6 +2937,13 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         metric_duration_coverage, fatal_errors = (
             self._validate_profile_metric_duration_coverage(phase, cancelled)
         )
+        output_length_check, output_length_errors = (
+            RecordsManager._validate_output_length_check(self, phase, cancelled)
+        )
+        runtime_invalid_reasons = _profile_metric_coverage_reasons(fatal_errors)
+        if output_length_errors:
+            runtime_invalid_reasons.append(OUTPUT_LENGTH_CHECK_FAILED_REASON)
+            fatal_errors = [*fatal_errors, *output_length_errors]
 
         # Cross-accumulator analyzer plugins (e.g. energy efficiency) run after
         # all accumulators have summarized, reading peers via the SummaryContext.
@@ -2850,9 +2977,8 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 ),
                 **self._truncation_early_end_counts(phase_stats),
                 metric_duration_coverage=metric_duration_coverage,
-                runtime_submission_invalid_reasons=_profile_metric_coverage_reasons(
-                    fatal_errors
-                ),
+                runtime_submission_invalid_reasons=runtime_invalid_reasons,
+                output_length_check=output_length_check,
                 phase_records=phase_records,
                 pooled_spec_decode_acceptance_histogram=_pooled_spec_decode_histogram(
                     summary_ctx
