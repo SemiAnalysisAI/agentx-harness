@@ -2471,6 +2471,23 @@ public_dataset_loader:
       default_prompt_corpus: coding
       has_timing_data: true
 
+  semianalysis_cc_traces_weka_062126_images:
+    class: aiperf.dataset.loader.semianalysis_cc_traces_weka:SemiAnalysisCCTracesWekaLoader
+    description: |
+      SemiAnalysis Weka cc-traces, v7 variant with images — hosted on
+      HuggingFace as semianalysisai/cc-traces-weka-062126-images. The 062126
+      corpus with an ``images`` list on some traces; replay sends an image of
+      the listed size in place of each text stand-in. For servers running a
+      model that accepts images.
+      Usage: --public-dataset semianalysis_cc_traces_weka_062126_images
+    metadata:
+      hf_dataset_name: semianalysisai/cc-traces-weka-062126-images
+      hf_split: train
+      is_trace: true
+      default_block_size: 64
+      default_prompt_corpus: coding
+      has_timing_data: true
+
   weka_hf:
     class: aiperf.dataset.loader.semianalysis_cc_traces_weka:SemiAnalysisCCTracesWekaLoader
     description: |
