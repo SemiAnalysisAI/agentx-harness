@@ -21,6 +21,7 @@ import pytest
 from pytest import param
 
 from aiperf.common.constants import IS_WINDOWS
+from aiperf.common.models import Conversation, DatasetMetadata, Turn
 from aiperf.config.flags.cli_config import CLIConfig
 from aiperf.dataset import mmap_cache
 from tests.unit.conftest import make_run_from_cli
@@ -576,6 +577,7 @@ def _populate_entry(
     data_bytes: bytes = b"DATA",
     index_bytes: bytes = b"IDX",
     compressed: bool = False,
+    dataset_metadata_json: str = '{"conversations": [], "sampling_strategy": "random"}',
 ) -> Path:
     """Populate a cache entry through the public API and return the entry dir."""
     src_dir = cache_root.parent / "src"
@@ -594,7 +596,7 @@ def _populate_entry(
         compressed=compressed,
         compressed_size_bytes=len(data_bytes) if compressed else 0,
         mmap_format="conversation",
-        dataset_metadata_json='{"conversations": [], "sampling_strategy": "random"}',
+        dataset_metadata_json=dataset_metadata_json,
     )
     out = mmap_cache.populate(
         cache_key=cache_key,
@@ -645,6 +647,28 @@ class TestLookupAndPopulate:
         assert hit.manifest.num_conversations == 1
         assert hit.manifest.has_inputs_json is False
 
+    def test_lookup_preserves_recorded_input_token_counts(self) -> None:
+        conv = Conversation(
+            session_id="s1", turns=[Turn(estimated_input_tokens=257), Turn()]
+        )
+        metadata = DatasetMetadata(
+            conversations=[conv.metadata()], sampling_strategy="random"
+        )
+        _populate_entry(
+            mmap_cache.cache_dir(),
+            cache_key="input-tokens",
+            dataset_metadata_json=metadata.model_dump_json(),
+        )
+        hit = mmap_cache.lookup("input-tokens", compressed=False)
+        assert hit is not None
+        restored = DatasetMetadata.model_validate_json(
+            hit.manifest.dataset_metadata_json
+        )
+        assert [t.estimated_input_tokens for t in restored.conversations[0].turns] == [
+            257,
+            None,
+        ]
+
     def test_lookup_corrupt_manifest_returns_none(self, tmp_path: Path) -> None:
         cache_root = mmap_cache.cache_dir()
         _populate_entry(cache_root, cache_key="corrupt")
@@ -679,8 +703,19 @@ class TestLookupAndPopulate:
         raw["version"] = 22
         manifest_path.write_bytes(orjson.dumps(raw))
 
-        assert mmap_cache.MANIFEST_VERSION == 29
         assert mmap_cache.lookup("pre-overlap-frontier", compressed=False) is None
+
+    def test_lookup_rejects_manifest_without_input_token_counts(
+        self, tmp_path: Path
+    ) -> None:
+        cache_root = mmap_cache.cache_dir()
+        entry_dir = _populate_entry(cache_root, cache_key="pre-input-tokens")
+        manifest_path = entry_dir / mmap_cache.MANIFEST_FILENAME
+        raw = orjson.loads(manifest_path.read_bytes())
+        assert mmap_cache.MANIFEST_VERSION == 30
+        raw["version"] = 29
+        manifest_path.write_bytes(orjson.dumps(raw))
+        assert mmap_cache.lookup("pre-input-tokens", compressed=False) is None
 
     def test_lookup_compressed_mismatch_returns_none(self, tmp_path: Path) -> None:
         cache_root = mmap_cache.cache_dir()

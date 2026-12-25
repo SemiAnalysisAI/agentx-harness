@@ -125,6 +125,9 @@ def _make_strategy(
     cfg.finite_replay = False
     cfg.agentic_cache_warmup_duration_sec = cache_warmup_duration
     cfg.warmup_requests_per_lane = cache_warmup_requests_per_lane
+    cfg.agentic_cache_warmup_request_rate = None
+    cfg.agentic_cache_warmup_tpm = None
+    cfg.agentic_cache_warmup_ramp_duration_sec = None
     issuer = issuer if issuer is not None else AsyncMock()
     issuer.cancel_paced_sends = MagicMock(return_value=0)
     issuer.replay_gate = MagicMock()
@@ -4037,6 +4040,41 @@ def _burst_lane_trajectory() -> Trajectory:
             ),
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_cache_pacing_excludes_primers_and_charges_full_child_input() -> None:
+    strategy, _, _ = await _burst_strategy(requests_per_lane=10)
+    strategy.config.agentic_cache_warmup_tpm = 10_000
+    strategy.conversation_source.get_metadata("trace_0").turns[1].estimated_input_tokens = 500
+    pacer = AsyncMock()
+    strategy._cache_warmup_pacer = pacer
+    for index in (0, 1):
+        turn = TurnToSend(
+            conversation_id="trace_0",
+            x_correlation_id="lane-0-child-live",
+            root_correlation_id="lane-0-root",
+            agent_depth=1,
+            turn_index=index,
+            num_turns=4,
+        )
+        await strategy._pace_burst_send(turn)
+    pacer.wait_turn.assert_awaited_once_with(510)
+
+
+@pytest.mark.asyncio
+async def test_cache_tpm_requires_recorded_lengths_before_dispatch() -> None:
+    strategy, issuer, _, _ = _make_strategy(
+        phase=CreditPhase.WARMUP,
+        trajectories=[_burst_lane_trajectory()],
+        cache_warmup_requests_per_lane=10,
+    )
+    strategy.config.agentic_cache_warmup_tpm = 10_000
+    issuer.set_turn_admission = MagicMock()
+    issuer.set_send_pacer = MagicMock()
+    with pytest.raises(ValueError, match="recorded input length"):
+        await strategy.setup_phase()
+    issuer.issue_credit.assert_not_called()
 
 
 async def _burst_strategy(

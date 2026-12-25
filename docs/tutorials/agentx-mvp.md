@@ -640,6 +640,24 @@ warmup wire requests. For example, `--concurrency 16` with
 `--warmup-requests-per-lane 10` adds 160 cache-pressure requests after the
 primers, with a strict 10-additional-request quota on every lane.
 
+Accelerated warmup can send long cached prompts faster than profiling, even
+with a prefill concurrency cap. To smooth these bursts, optionally add
+`--agentic-cache-warmup-request-rate 2` (requests per second),
+`--agentic-cache-warmup-tpm 10M` (estimated tokens per minute), or both.
+These are shared across all lanes and branches, not per-lane rates. They do
+not pace snapshot primers or profiling. Without either limit, the existing
+warmup schedule is unchanged.
+
+The rate rises linearly from 10% to 100% over 60 seconds by default. Set
+`--agentic-cache-warmup-ramp-duration SECONDS` to change that interval.
+Each send waits for the stricter spacing and for room in the rolling
+60-second token budget. Idle time cannot accumulate a catch-up burst.
+TPM requires recorded full input lengths (e.g. Weka). It counts cached input
+and the warmup output cap, not actual server usage. Missing lengths or a
+single estimate larger than the budget cause a configuration error.
+Pacing extends a count-based warmup; a duration-based one may send fewer
+requests. Report the settings because cache residency can change.
+
 At handoff, timestamped root, subagent, and background streams are restored to
 their next request's position on one shared per-trajectory dataset clock. The
 earliest pending request starts profiling immediately; the remaining streams

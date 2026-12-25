@@ -227,6 +227,7 @@ def _assert_parity(serial: list[Conversation], parallel: list[Conversation]) -> 
             assert st.source_kind == pt.source_kind, ctx
             assert st.model == pt.model, ctx
             assert st.max_tokens == pt.max_tokens, ctx
+            assert st.estimated_input_tokens == pt.estimated_input_tokens, ctx
             assert st.branch_ids == pt.branch_ids, ctx
             assert [(p.kind, p.branch_id) for p in st.prerequisites] == [
                 (p.kind, p.branch_id) for p in pt.prerequisites
@@ -257,6 +258,17 @@ def _run_both(
     serial = _convert_serial(path, _mk_user_config(**uc_kwargs), monkeypatch)
     parallel = _convert_parallel(path, _mk_user_config(**uc_kwargs), monkeypatch)
     _assert_parity(serial, parallel)
+    by_trace_id = {trace["id"]: trace for trace in traces}
+    for conversations in (serial, parallel):
+        for conv in conversations:
+            for turn, meta in zip(conv.turns, conv.metadata().turns, strict=True):
+                source = by_trace_id[turn.source_trace_id]["requests"][
+                    turn.source_outer_idx
+                ]
+                if turn.source_inner_idx is not None:
+                    source = source["requests"][turn.source_inner_idx]
+                assert turn.estimated_input_tokens == source["in"]
+                assert meta.estimated_input_tokens == source["in"]
     return serial, parallel
 
 

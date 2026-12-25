@@ -116,6 +116,9 @@ _ROUTED_OUTSIDE_SECTIONS: frozenset[str] = frozenset(
         # agentic phase fields, via _apply_agentic_replay_fields
         "agentic_replay_lifecycle",
         "agentic_cache_warmup_duration",
+        "agentic_cache_warmup_request_rate",
+        "agentic_cache_warmup_tpm",
+        "agentic_cache_warmup_ramp_duration",
         "agentic_warmup_grace_period",
         "warmup_requests_per_lane",
         # publishing targets, via build_mlflow / build_otel /

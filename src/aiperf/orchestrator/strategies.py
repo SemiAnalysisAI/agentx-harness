@@ -320,6 +320,9 @@ class FixedTrialsStrategy(ExecutionStrategy):
         config = config.model_copy(deep=True)
         config.phases = [p for p in config.phases if not p.exclude_from_results]
         for phase in config.get_profiling_phases():
+            phase.agentic_cache_warmup_request_rate = None
+            phase.agentic_cache_warmup_tpm = None
+            phase.agentic_cache_warmup_ramp_duration = None
             phase.agentic_cache_warmup_duration = None
             phase.warmup_requests_per_lane = None
         return config

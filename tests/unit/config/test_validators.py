@@ -308,6 +308,21 @@ def test_agentic_cache_warmup_modes_across_phases_are_mutually_exclusive() -> No
         )
 
 
+@pytest.mark.parametrize(
+    "overrides,error",
+    [
+        pytest.param({"agentic_cache_warmup_ramp_duration": 30}, "--agentic-cache-warmup-ramp-duration requires", id="ramp-alone"),
+        pytest.param({"agentic_cache_warmup_tpm": 100}, "--agentic-cache-warmup-tpm requires", id="no-budget"),
+        pytest.param({"agentic_cache_warmup_request_rate": 2, "warmup_requests_per_lane": 1}, "--agentic-cache-warmup-request-rate: agentic cache warmup requires", id="wrong-mode"),
+    ],
+)  # fmt: skip
+def test_agentic_cache_warmup_invalid_limits(
+    overrides: dict[str, int], error: str
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        _make(phases=_agentic_phase(**overrides))
+
+
 def test_no_agentic_cache_warmup_duration_accepted() -> None:
     cfg = _make(phases=_agentic_phase())
     assert cfg.benchmark.phases[0].agentic_cache_warmup_duration is None

@@ -74,6 +74,7 @@ from aiperf.config.loader.parsing import (
     parse_str_or_dict_as_tuple_list,
     parse_str_or_list,
     parse_str_or_list_of_positive_values,
+    parse_token_budget,
     raise_rejected_input_file,
     reject_moved_custom_dataset_type,
     require_turn_mean_at_least_one,
@@ -2793,6 +2794,47 @@ class CLIConfig(BaseConfig):
         CLIParameter(
             name=("--agentic-cache-warmup-duration",),
             group=Groups.WARMUP,
+        ),
+    ] = None
+
+    agentic_cache_warmup_request_rate: Annotated[
+        float | None,
+        Field(
+            gt=0,
+            allow_inf_nan=False,
+            description="Target requests per second during agentic cache-pressure "
+            "warmup only (not snapshot primers or profiling). Requires a cache "
+            "warmup duration or request budget.",
+        ),
+        CLIParameter(
+            name=("--agentic-cache-warmup-request-rate",), group=Groups.WARMUP
+        ),
+    ] = None
+
+    agentic_cache_warmup_tpm: Annotated[
+        str | int | None,
+        Field(
+            description="Target estimated prompt plus output tokens per minute "
+            "during agentic cache-pressure warmup only. Accepts a whole token count "
+            "or K/M suffix (e.g. 60M = 60000000). Requires a cache warmup "
+            "duration or request budget.",
+        ),
+        BeforeValidator(parse_token_budget),
+        CLIParameter(name=("--agentic-cache-warmup-tpm",), group=Groups.WARMUP),
+    ] = None
+
+    agentic_cache_warmup_ramp_duration: Annotated[
+        float | None,
+        Field(
+            gt=0,
+            allow_inf_nan=False,
+            description="Seconds to ramp up the agentic cache-pressure warmup "
+            "rate limits. Requires --agentic-cache-warmup-request-rate or "
+            "--agentic-cache-warmup-tpm; defaults to 60 seconds when either "
+            "limit is enabled.",
+        ),
+        CLIParameter(
+            name=("--agentic-cache-warmup-ramp-duration",), group=Groups.WARMUP
         ),
     ] = None
 

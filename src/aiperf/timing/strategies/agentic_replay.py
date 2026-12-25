@@ -77,6 +77,7 @@ from aiperf.common.scenario.base import TrajectoryWarmupFailedError
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.credit.dispatch import ChildDispatchResult, TurnAdmission
 from aiperf.credit.structs import TurnToSend
+from aiperf.timing.cache_warmup_pacer import CacheWarmupPacer
 from aiperf.timing.conversation_source import SampledSession
 from aiperf.timing.replay_dependencies import ReplayResumeBoundary
 from aiperf.timing.trajectory_source import (
@@ -201,6 +202,7 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             else None
         )
         self._cache_warmup_requests_by_lane: Counter[int] = Counter()
+        self._cache_warmup_pacer: CacheWarmupPacer | None = None
         self._cache_warmup_saturated_lanes = 0
         self._cache_warmup_request_budget_reached = False
         self._baseline_warmup_admitted = 0
@@ -475,6 +477,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.credit_issuer.set_send_pacer(
                 self._pace_burst_send, on_unsent=self._on_pressure_turn_unsent
             )
+        if (
+            self.config.phase == CreditPhase.WARMUP
+            and isinstance(getattr(self.config, "agentic_cache_warmup_tpm", None), int)
+        ):
+            for conversation in self.conversation_source.dataset_metadata.conversations:
+                for index, turn in enumerate(conversation.turns):
+                    self._validate_warmup_token_cost(
+                        conversation.conversation_id, index, turn.estimated_input_tokens
+                    )
         if self.config.phase == CreditPhase.PROFILING:
             self._setup_profiling_phase()
 
@@ -515,6 +526,25 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
                 f"still count toward concurrency); rootless lanes recycle into a "
                 f"fresh root once their background subagents drain"
             )
+
+    def _validate_warmup_token_cost(
+        self, conversation_id: str, turn_index: int, estimate: int | None
+    ) -> int:
+        budget = self.config.agentic_cache_warmup_tpm
+        if budget is None:
+            return 1
+        if estimate is None:
+            raise ValueError(
+                f"conversation {conversation_id!r} turn {turn_index}: recorded input "
+                "length is required for --agentic-cache-warmup-tpm"
+            )
+        cost = estimate + _WARMUP_MAX_TOKENS
+        if cost > budget:
+            raise ValueError(
+                f"conversation {conversation_id!r} turn {turn_index}: estimated "
+                f"cost {cost} exceeds --agentic-cache-warmup-tpm={budget}"
+            )
+        return cost
 
     def _cache_warmup_lane(self, turn_or_credit: TurnToSend | Credit) -> int:
         """Resolve a warmup turn or credit to its stable trajectory lane."""
@@ -880,6 +910,15 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         for trajectory in self.conversation_source.trajectories:
             self._seed_trajectory_replay_prefix(trajectory)
         self.credit_issuer.replay_gate.activate()
+        rps = getattr(self.config, "agentic_cache_warmup_request_rate", None)
+        tpm = getattr(self.config, "agentic_cache_warmup_tpm", None)
+        if isinstance(rps, int | float) or isinstance(tpm, int):
+            ramp = self.config.agentic_cache_warmup_ramp_duration_sec
+            self._cache_warmup_pacer = CacheWarmupPacer(rps, tpm, ramp)
+            self.info(
+                f"WARMUP cache pressure pacing: RPS={rps}, estimated TPM={tpm}, "
+                f"linear ramp 10%-100% over {ramp:g}s"
+            )
         if self._cache_warmup_duration is not None:
             limit = f"for {self._cache_warmup_duration:.1f}s"
         else:
@@ -1053,8 +1092,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         """Hold a pressure turn's send until one of its lane's slots is free.
 
         Called by the issuer after admission and before the credit is numbered
-        and sent. Stage-1 primers and turns of lanes without a snapshot are not
-        paced.
+        and sent. Stage-1 primers are never paced. The shared budget runs
+        last so waiting on a lane cannot bunch up already-paced requests.
         """
         if not self._accelerated_warmup_started:
             return
@@ -1064,11 +1103,20 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
         if lane is None:
             lane = self._correlation_to_lane.get(turn.x_correlation_id)
         sem = self._burst_sem_by_lane.get(lane) if lane is not None else None
-        if sem is None:
-            return
-        await sem.acquire()
-        key = (turn.x_correlation_id, turn.turn_index)
-        self._burst_slot_lane[key] = lane
+        if sem is not None:
+            await sem.acquire()
+            key = (turn.x_correlation_id, turn.turn_index)
+            self._burst_slot_lane[key] = lane
+        if self._cache_warmup_pacer is not None and not turn.no_request:
+            cost = 1
+            if self.config.agentic_cache_warmup_tpm is not None:
+                metadata = self.conversation_source.get_metadata(turn.conversation_id)
+                cost = self._validate_warmup_token_cost(
+                    turn.conversation_id,
+                    turn.turn_index,
+                    metadata.turns[turn.turn_index].estimated_input_tokens,
+                )
+            await self._cache_warmup_pacer.wait_turn(cost)
 
     def _on_pressure_turn_unsent(self, turn: TurnToSend) -> None:
         """Free the lane slot of an admitted turn the issuer never sent, and

@@ -2148,6 +2148,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                         reset_context=delta.reset_context,
                         theoretical_prefix_cache_hit_blocks=theoretical_hit_blocks,
                         theoretical_prefix_cache_total_blocks=theoretical_total_blocks,
+                        estimated_input_tokens=req.input_length,
                         input_kind=input_kind,
                     )
                 )
@@ -2466,6 +2467,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                         reset_context=child_delta.reset_context,
                         theoretical_prefix_cache_hit_blocks=theoretical_hit_blocks,
                         theoretical_prefix_cache_total_blocks=theoretical_total_blocks,
+                        estimated_input_tokens=creq.input_length,
                         input_kind=input_kind,
                     )
                 )
@@ -2564,6 +2566,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                     reset_context=delta.reset_context,
                     theoretical_prefix_cache_hit_blocks=hit_blocks,
                     theoretical_prefix_cache_total_blocks=total_blocks,
+                    estimated_input_tokens=req.input_length,
                     input_kind=input_kind,
                 )
             )
@@ -2976,6 +2979,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                         theoretical_prefix_cache_total_blocks=t_dict[
                             "theoretical_prefix_cache_total_blocks"
                         ],
+                        estimated_input_tokens=t_dict["estimated_input_tokens"],
                         input_kind=t_dict.get("input_kind"),
                     )
                 )
@@ -3036,6 +3040,7 @@ class WekaTraceLoader(HashIdsPromptSynthesisMixin, BaseFileLoader):
                             theoretical_prefix_cache_total_blocks=t_dict[
                                 "theoretical_prefix_cache_total_blocks"
                             ],
+                            estimated_input_tokens=t_dict["estimated_input_tokens"],
                             input_kind=t_dict.get("input_kind"),
                         )
                     )

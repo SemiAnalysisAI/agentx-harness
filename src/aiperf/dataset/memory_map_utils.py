@@ -254,6 +254,7 @@ class MemoryMapDatasetBackingStore(AIPerfLifecycleMixin):
                             offset=offset,
                             size=size,
                             max_tokens=_resolve_turn_max_tokens(turn),
+                            estimated_input_tokens=turn.estimated_input_tokens,
                             timestamp=turn.timestamp,
                             source_kind=turn.source_kind,
                             audio_duration_seconds=turn.audio_duration_seconds,
@@ -553,6 +554,11 @@ class PayloadOffset(AIPerfBaseModel):
             "metrics stay live on the PAYLOAD_BYTES path."
         ),
     )
+    estimated_input_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description="Recorded full request input token count from Turn.",
+    )
     timestamp: int | float | None = Field(
         default=None,
         description=(
@@ -609,6 +615,8 @@ class PayloadTurnData:
     source_kind: str | None = None
     audio_duration_seconds: float | None = None
     num_choices: int = 1
+    estimated_input_tokens: int | None = None
+    """Recorded full request input token count, if provided by the loader."""
 
 
 def max_tokens_from_wire_payload(payload: dict[str, Any] | None) -> int | None:
@@ -665,6 +673,7 @@ def turn_from_payload_turn(entry: PayloadTurnData) -> Turn:
         role="user",
         raw_payload=raw_payload,
         max_tokens=max_tokens,
+        estimated_input_tokens=entry.estimated_input_tokens,
         timestamp=entry.timestamp,
         source_kind=entry.source_kind,
         audio_duration_seconds=entry.audio_duration_seconds,
@@ -964,6 +973,7 @@ class MemoryMapDatasetClient:
         return PayloadTurnData(
             payload_bytes=payload_bytes,
             max_tokens=max_tokens,
+            estimated_input_tokens=offset_info.estimated_input_tokens,
             timestamp=offset_info.timestamp,
             source_kind=offset_info.source_kind,
             audio_duration_seconds=offset_info.audio_duration_seconds,

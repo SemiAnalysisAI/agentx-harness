@@ -205,6 +205,15 @@ class TurnMetadata(AIPerfBaseModel):
             "how long the turn holds a lane. None for loaders without one."
         ),
     )
+    estimated_input_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Full request input token count recorded in the source trace, "
+            "including accumulated context (not the new-turn delta). None "
+            "when the loader does not provide a recorded estimate."
+        ),
+    )
     source_trace_id: str | None = Field(
         default=None,
         description=(
@@ -333,6 +342,15 @@ class Turn(AIPerfBaseModel):
             "(capture per-request api_time). Pairs with timestamp to give the "
             "recorded interval used by happens-before completion gating. A "
             "duration (not warped). None for loaders without per-request timing."
+        ),
+    )
+    estimated_input_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Full request input token count recorded in the source trace, "
+            "including accumulated context (not the new-turn delta). None "
+            "when the loader does not provide a recorded estimate."
         ),
     )
     source_trace_id: str | None = Field(
@@ -508,6 +526,7 @@ class Turn(AIPerfBaseModel):
             delay_ms=self.delay,
             api_time_ms=self.api_time_ms,
             max_tokens=self.max_tokens,
+            estimated_input_tokens=self.estimated_input_tokens,
             source_trace_id=self.source_trace_id,
             source_outer_idx=self.source_outer_idx,
             source_inner_idx=self.source_inner_idx,

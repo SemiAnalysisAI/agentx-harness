@@ -1423,6 +1423,20 @@ The maximum duration in seconds for the warmup phase. If not set, it will use th
 Additional agentic replay warmup duration in seconds. After the normal snapshot warmup drains, AIPerf continues the live trajectories without recorded idle delays and with outputs capped at 10 tokens, then drains and resumes profiling from the resulting trajectory state using each live stream's full next-turn delay. Mutually exclusive with --warmup-requests-per-lane.
 <br/>_Constraints: > 0_
 
+#### `--agentic-cache-warmup-request-rate` `<float>`
+
+Target requests per second during agentic cache-pressure warmup only (not snapshot primers or profiling). Requires a cache warmup duration or request budget.
+<br/>_Constraints: > 0_
+
+#### `--agentic-cache-warmup-tpm` `<str>`
+
+Target estimated prompt plus output tokens per minute during agentic cache-pressure warmup only. Accepts a whole token count or K/M suffix (e.g. 60M = 60000000). Requires a cache warmup duration or request budget.
+
+#### `--agentic-cache-warmup-ramp-duration` `<float>`
+
+Seconds to ramp up the agentic cache-pressure warmup rate limits. Requires --agentic-cache-warmup-request-rate or --agentic-cache-warmup-tpm; defaults to 60 seconds when either limit is enabled.
+<br/>_Constraints: > 0_
+
 #### `--warmup-requests-per-lane` `<int>`
 
 Deterministic agentic cache-pressure warmup request budget per concurrency lane, additional to mandatory snapshot primers. For example, 10 with concurrency 16 sends 160 additional cache-pressure requests after the primers. Mutually exclusive with --agentic-cache-warmup-duration.
@@ -3130,6 +3144,20 @@ The maximum duration in seconds for the warmup phase. If not set, it will use th
 Additional agentic replay warmup duration in seconds. After the normal snapshot warmup drains, AIPerf continues the live trajectories without recorded idle delays and with outputs capped at 10 tokens, then drains and resumes profiling from the resulting trajectory state using each live stream's full next-turn delay. Mutually exclusive with --warmup-requests-per-lane.
 <br/>_Constraints: > 0_
 
+#### `--agentic-cache-warmup-request-rate` `<float>`
+
+Target requests per second during agentic cache-pressure warmup only (not snapshot primers or profiling). Requires a cache warmup duration or request budget.
+<br/>_Constraints: > 0_
+
+#### `--agentic-cache-warmup-tpm` `<str>`
+
+Target estimated prompt plus output tokens per minute during agentic cache-pressure warmup only. Accepts a whole token count or K/M suffix (e.g. 60M = 60000000). Requires a cache warmup duration or request budget.
+
+#### `--agentic-cache-warmup-ramp-duration` `<float>`
+
+Seconds to ramp up the agentic cache-pressure warmup rate limits. Requires --agentic-cache-warmup-request-rate or --agentic-cache-warmup-tpm; defaults to 60 seconds when either limit is enabled.
+<br/>_Constraints: > 0_
+
 #### `--warmup-requests-per-lane` `<int>`
 
 Deterministic agentic cache-pressure warmup request budget per concurrency lane, additional to mandatory snapshot primers. For example, 10 with concurrency 16 sends 160 additional cache-pressure requests after the primers. Mutually exclusive with --agentic-cache-warmup-duration.
@@ -4830,6 +4858,20 @@ The maximum duration in seconds for the warmup phase. If not set, it will use th
 #### `--agentic-cache-warmup-duration` `<float>`
 
 Additional agentic replay warmup duration in seconds. After the normal snapshot warmup drains, AIPerf continues the live trajectories without recorded idle delays and with outputs capped at 10 tokens, then drains and resumes profiling from the resulting trajectory state using each live stream's full next-turn delay. Mutually exclusive with --warmup-requests-per-lane.
+<br/>_Constraints: > 0_
+
+#### `--agentic-cache-warmup-request-rate` `<float>`
+
+Target requests per second during agentic cache-pressure warmup only (not snapshot primers or profiling). Requires a cache warmup duration or request budget.
+<br/>_Constraints: > 0_
+
+#### `--agentic-cache-warmup-tpm` `<str>`
+
+Target estimated prompt plus output tokens per minute during agentic cache-pressure warmup only. Accepts a whole token count or K/M suffix (e.g. 60M = 60000000). Requires a cache warmup duration or request budget.
+
+#### `--agentic-cache-warmup-ramp-duration` `<float>`
+
+Seconds to ramp up the agentic cache-pressure warmup rate limits. Requires --agentic-cache-warmup-request-rate or --agentic-cache-warmup-tpm; defaults to 60 seconds when either limit is enabled.
 <br/>_Constraints: > 0_
 
 #### `--warmup-requests-per-lane` `<int>`
@@ -7039,6 +7081,20 @@ The maximum duration in seconds for the warmup phase. If not set, it will use th
 #### `--agentic-cache-warmup-duration` `<float>`
 
 Additional agentic replay warmup duration in seconds. After the normal snapshot warmup drains, AIPerf continues the live trajectories without recorded idle delays and with outputs capped at 10 tokens, then drains and resumes profiling from the resulting trajectory state using each live stream's full next-turn delay. Mutually exclusive with --warmup-requests-per-lane.
+<br/>_Constraints: > 0_
+
+#### `--agentic-cache-warmup-request-rate` `<float>`
+
+Target requests per second during agentic cache-pressure warmup only (not snapshot primers or profiling). Requires a cache warmup duration or request budget.
+<br/>_Constraints: > 0_
+
+#### `--agentic-cache-warmup-tpm` `<str>`
+
+Target estimated prompt plus output tokens per minute during agentic cache-pressure warmup only. Accepts a whole token count or K/M suffix (e.g. 60M = 60000000). Requires a cache warmup duration or request budget.
+
+#### `--agentic-cache-warmup-ramp-duration` `<float>`
+
+Seconds to ramp up the agentic cache-pressure warmup rate limits. Requires --agentic-cache-warmup-request-rate or --agentic-cache-warmup-tpm; defaults to 60 seconds when either limit is enabled.
 <br/>_Constraints: > 0_
 
 #### `--warmup-requests-per-lane` `<int>`
