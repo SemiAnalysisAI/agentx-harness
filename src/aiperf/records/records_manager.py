@@ -93,6 +93,8 @@ from aiperf.metrics.cache_reporting_hint import (
     CACHE_REPORTING_HINT,
     usage_without_cache_in_record,
 )
+from aiperf.metrics.types.osl_mismatch_metrics import OSLMismatchDiffMetric
+from aiperf.metrics.types.request_count_metric import RequestCountMetric
 from aiperf.network_latency.accumulator import NetworkLatencyAccumulator
 from aiperf.plugin import plugins
 from aiperf.plugin.enums import (
@@ -134,19 +136,58 @@ _PROFILE_METRIC_COVERAGE_ERROR = "ProfileMetricCoverageError"
 _PROFILE_METRIC_COVERAGE_VALIDATION_ERROR = "ProfileMetricCoverageValidationError"
 _PROFILE_METRIC_COVERAGE_REASON = "insufficient_profile_metric_coverage"
 _PROFILE_METRIC_COVERAGE_VALIDATION_REASON = "profile_metric_coverage_validation_failed"
+_OSL_MISMATCH_ERROR = "OSLMismatchError"
+_OSL_MISMATCH_REASON = "osl_mismatch"
 
 
-def _profile_metric_coverage_reasons(
+def _runtime_invalid_reasons(
     fatal_errors: Sequence[ErrorDetails],
 ) -> list[str]:
-    """Translate coverage failures to stable runtime submission reason tags."""
+    """Translate fatal validation errors to stable runtime submission reason tags."""
     error_types = {error.type for error in fatal_errors}
     reasons: list[str] = []
     if _PROFILE_METRIC_COVERAGE_ERROR in error_types:
         reasons.append(_PROFILE_METRIC_COVERAGE_REASON)
     if _PROFILE_METRIC_COVERAGE_VALIDATION_ERROR in error_types:
         reasons.append(_PROFILE_METRIC_COVERAGE_VALIDATION_REASON)
+    if _OSL_MISMATCH_ERROR in error_types:
+        reasons.append(_OSL_MISMATCH_REASON)
     return reasons
+
+
+def _osl_mismatch_errors(
+    scenario_name: str | None, records: Sequence[MetricResult]
+) -> list[ErrorDetails]:
+    """Apply a scenario's per-request limit on output length vs ``max_tokens``.
+
+    ``records`` holds the profiling summary, so warmup requests and requests
+    cancelled at the end of the run (which produce no record) are not checked.
+    """
+    limit = get_scenario(scenario_name).max_osl_mismatch_pct if scenario_name else None
+    if limit is None:
+        return []
+    by_tag = {record.tag: record for record in records}
+    requests = by_tag.get(RequestCountMetric.tag)
+    if requests is None or not requests.avg:
+        return []
+
+    diff = by_tag.get(OSLMismatchDiffMetric.tag)
+    if diff is None or diff.min is None or diff.max is None:
+        message = (
+            "No profiling request reported an output sequence length to compare "
+            "with its max_tokens. Check that the server returns token usage."
+        )
+    elif max(abs(diff.min), abs(diff.max)) <= limit:
+        return []
+    else:
+        message = (
+            "Output sequence length differed from the requested max_tokens by more "
+            f"than {limit:g}% on at least one profiling request (per-request "
+            f"difference ranged from {diff.min:+.2f}% to {diff.max:+.2f}% over "
+            f"{diff.count} requests). Check that the server honors ignore_eos and "
+            "does not clamp max_tokens."
+        )
+    return [ErrorDetails(type=_OSL_MISMATCH_ERROR, message=message)]
 
 
 def build_failed_request_abort_config(
@@ -2817,6 +2858,10 @@ class RecordsManager(PullClientMixin, BaseComponentService):
         metric_duration_coverage, fatal_errors = (
             self._validate_profile_metric_duration_coverage(phase, cancelled)
         )
+        if phase == CreditPhase.PROFILING and not cancelled:
+            fatal_errors.extend(
+                _osl_mismatch_errors(self.run.cfg.scenario, records_results)
+            )
 
         # Cross-accumulator analyzer plugins (e.g. energy efficiency) run after
         # all accumulators have summarized, reading peers via the SummaryContext.
@@ -2850,7 +2895,7 @@ class RecordsManager(PullClientMixin, BaseComponentService):
                 ),
                 **self._truncation_early_end_counts(phase_stats),
                 metric_duration_coverage=metric_duration_coverage,
-                runtime_submission_invalid_reasons=_profile_metric_coverage_reasons(
+                runtime_submission_invalid_reasons=_runtime_invalid_reasons(
                     fatal_errors
                 ),
                 phase_records=phase_records,

@@ -152,6 +152,16 @@ class ScenarioSpec(AIPerfBaseModel):
             "submission. None disables the post-run check."
         ),
     )
+    max_osl_mismatch_pct: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Largest allowed difference, in percent, between a profiling request's "
+            "output sequence length and the max_tokens it sent. A run where any "
+            "request exceeds it exits non-zero and is not a valid scenario "
+            "submission. None disables the post-run check."
+        ),
+    )
 
 
 class ScenarioViolation(AIPerfBaseModel):

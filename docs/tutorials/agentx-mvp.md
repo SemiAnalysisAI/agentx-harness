@@ -507,6 +507,9 @@ Three possible states for `submission_valid`:
   - `"profile_metric_coverage_validation_failed"` — AIPerf could not validate
     that coverage because required accumulator data or phase timestamps were
     unavailable.
+  - `"osl_mismatch"` — at least one profiling request's output sequence
+    length differed from the `max_tokens` it sent by more than 2%; see
+    [Troubleshooting](#troubleshooting).
   - `"scenario_with_sweep"` — a parameter sweep was run under `--scenario`
     with `--unsafe-override`. The tag appears in each variation's aggregate
     file (`aggregate/<variation>/profile_export_aiperf_aggregate.json` or
@@ -943,6 +946,18 @@ phases shorter than the scenario's minimum valid duration are excluded.
 If you added `--request-count` or `--num-sessions`, the scenario does not
 reject them but they act as extra stop conditions: when one ends profiling
 before `--benchmark-duration`, the 95% coverage check fails with this error.
+
+**Run exits non-zero with `OSLMismatchError`**
+The scenario sends `ignore_eos=true`, so every request should generate exactly the `max_tokens`
+recorded in the trace. After profiling, AIPerf compares each request's output sequence length (the
+server's `usage.completion_tokens` in this scenario) with the `max_tokens` it sent, as
+`osl_mismatch_diff_pct` in `profile_export.jsonl`. If any profiling request is off by more than 2%
+in either direction, AIPerf retains the result artifact, marks it invalid with `osl_mismatch`, and
+reports the range of the per-request difference. Warmup requests and requests cancelled when the
+grace period expires are not checked. A shortfall usually means the server ignored `ignore_eos`,
+stopped on a stop string, or clamped `max_tokens` to its context window. The same error is raised
+when no profiling request reported an output sequence length, which means the server returned no
+token usage.
 Remove them.
 
 **"scenario `'inferencex-agentx-mvp'` requires loader=any of …" / cannot verify corpus identity for a local weka_trace directory**
