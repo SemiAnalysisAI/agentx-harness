@@ -648,6 +648,15 @@ These are shared across all lanes and branches, not per-lane rates. They do
 not pace snapshot primers or profiling. Without either limit, the existing
 warmup schedule is unchanged.
 
+**Why not use `--warmup-request-rate`?** That flag and
+`--warmup-request-rate-ramp-duration` configure a regular warmup phase.
+AgentX instead resumes live trajectories after snapshot priming. The cache-fill
+limiter spaces requests only after their dependencies and lane slots are ready.
+The two sets of flags do not stack: for example, with `--warmup-request-rate 5`
+and `--agentic-cache-warmup-request-rate 2`, cache fill is paced at up to 2 RPS.
+The regular rate alone does not cap cache fill. The AgentX ramp also works
+with a token budget alone, without a request-rate target.
+
 The rate rises linearly from 10% to 100% over 60 seconds by default. Set
 `--agentic-cache-warmup-ramp-duration SECONDS` to change that interval.
 Each send waits for the stricter spacing and for room in the rolling

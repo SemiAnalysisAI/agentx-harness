@@ -92,6 +92,35 @@ def test_warmup_limits_only_apply_to_synthesized_phase(
     assert profiling.agentic_cache_warmup_ramp_duration_sec is None
 
 
+@pytest.mark.parametrize("fill_rate", [None, 2.0])
+@pytest.mark.parametrize("regular_count", [None, 10])
+def test_regular_warmup_rate_does_not_set_cache_fill_rate(
+    fill_rate: float | None, regular_count: int | None
+) -> None:
+    flags = {"warmup_request_rate": 5.0}
+    if regular_count is not None:
+        flags["warmup_request_count"] = regular_count
+        flags["warmup_request_rate_ramp_duration"] = 3.0
+    if fill_rate is not None:
+        flags["agentic_cache_warmup_request_rate"] = fill_rate
+    config = resolve_config(
+        CLIConfig(
+            scenario="agentx",
+            model_names=["test-model"],
+            concurrency=50,
+            public_dataset="semianalysis_cc_traces_weka_062126",
+            **flags,
+        )
+    )
+    phase = config.benchmark.get_profiling_phases()[0]
+    warmup = _build_agentic_warmup_config(phase)
+    assert warmup.request_rate is None
+    assert warmup.agentic_cache_warmup_request_rate == fill_rate
+    assert warmup.agentic_cache_warmup_ramp_duration_sec == (
+        60.0 if fill_rate else None
+    )
+
+
 def test_warmup_limit_ambiguous_override_names_flag(tmp_path: Path) -> None:
     path = tmp_path / "multiple.yaml"
     path.write_text("""\
