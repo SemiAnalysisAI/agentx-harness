@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import (
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
@@ -31,10 +32,17 @@ from aiperf.config.loader.duration import (
     _normalize_duration,
     _parse_duration,
 )
+from aiperf.config.loader.parsing import parse_token_budget
 from aiperf.config.ramp import RampConfig, RampSpec, _normalize_ramp
 from aiperf.config.rate_series import RateSeriesConfig
 from aiperf.config.sweep.adaptive import SLAFilter
 from aiperf.plugin.enums import PhaseType, PhaseTypeStr, RampType, TimingMode
+
+AGENTIC_CACHE_WARMUP_LIMITS: Final = (
+    "agentic_cache_warmup_request_rate",
+    "agentic_cache_warmup_tpm",
+    "agentic_cache_warmup_ramp_duration",
+)
 
 FULL_PASS_SESSIONS: Final = "all"
 """``sessions`` value that runs every loaded conversation exactly once."""
@@ -411,6 +419,49 @@ class BasePhaseConfig(AdaptiveScalePhaseMixin, BaseConfig):
         ),
     ]
 
+    agentic_cache_warmup_request_rate: Annotated[
+        float | None,
+        Field(
+            default=None,
+            gt=0,
+            allow_inf_nan=False,
+            description="AGENTIC_REPLAY only: target requests per second during "
+            "cache-pressure warmup, excluding snapshot primers and profiling.",
+        ),
+    ]
+
+    agentic_cache_warmup_tpm: Annotated[
+        int | None,
+        Field(
+            default=None,
+            gt=0,
+            description="AGENTIC_REPLAY only: target estimated prompt plus output "
+            "tokens per minute during cache-pressure warmup. Accepts K/M suffixes.",
+            json_schema_extra={
+                "anyOf": [
+                    {"type": "integer", "exclusiveMinimum": 0},
+                    {
+                        "type": "string",
+                        "pattern": r"^([0-9]+|([0-9]*\.)?[0-9]+[kKmM])$",
+                    },
+                    {"type": "null"},
+                ]
+            },
+        ),
+        BeforeValidator(parse_token_budget),
+    ]
+
+    agentic_cache_warmup_ramp_duration: Annotated[
+        float | None,
+        Field(
+            default=None,
+            gt=0,
+            allow_inf_nan=False,
+            description="AGENTIC_REPLAY only: seconds to ramp the cache-pressure "
+            "warmup rate limits. Defaults to 60 seconds when either limit is enabled.",
+        ),
+    ]
+
     warmup_requests_per_lane: Annotated[
         int | None,
         Field(
@@ -574,6 +625,9 @@ class BasePhaseConfig(AdaptiveScalePhaseMixin, BaseConfig):
             "requests": self.requests,
             "duration": self.duration,
             "sessions": self.sessions,
+            "agentic_cache_warmup_request_rate": self.agentic_cache_warmup_request_rate,
+            "agentic_cache_warmup_tpm": self.agentic_cache_warmup_tpm,
+            "agentic_cache_warmup_ramp_duration": self.agentic_cache_warmup_ramp_duration,
             "agentic_cache_warmup_duration": self.agentic_cache_warmup_duration,
             "agentic_warmup_grace_period": self.agentic_warmup_grace_period,
             "system_idle_gap_cap_seconds": self.system_idle_gap_cap_seconds,

@@ -491,6 +491,23 @@ class CreditPhaseConfig(AIPerfBaseModel):
         description="Duration of the accelerated cache-pressure substage for "
         "agentic replay warmup.",
     )
+    agentic_cache_warmup_request_rate: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="Target requests per second for accelerated agentic cache warmup.",
+    )
+    agentic_cache_warmup_tpm: int | None = Field(
+        default=None,
+        gt=0,
+        description="Target estimated prompt plus output tokens per minute for accelerated agentic cache warmup.",
+    )
+    agentic_cache_warmup_ramp_duration_sec: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description="Ramp duration in seconds for accelerated agentic cache warmup limits.",
+    )
     warmup_requests_per_lane: int | None = Field(
         default=None,
         gt=0,
@@ -792,6 +809,11 @@ def _build_agentic_warmup_config(phase: PhaseConfig) -> CreditPhaseConfig | None
     grace_period = _agentic_warmup_grace_period(phase)
     cache_warmup_duration = getattr(phase, "agentic_cache_warmup_duration", None)
     requests_per_lane = getattr(phase, "warmup_requests_per_lane", None)
+    warmup_rate = phase.agentic_cache_warmup_request_rate
+    warmup_tpm = phase.agentic_cache_warmup_tpm
+    ramp_duration = phase.agentic_cache_warmup_ramp_duration
+    if ramp_duration is None and (warmup_rate is not None or warmup_tpm is not None):
+        ramp_duration = 60.0
     cache_warmup_request_cap = (
         concurrency * requests_per_lane
         if concurrency is not None and requests_per_lane is not None
@@ -839,6 +861,9 @@ def _build_agentic_warmup_config(phase: PhaseConfig) -> CreditPhaseConfig | None
         seamless=False,
         grace_period_sec=grace_period if grace_period is not None else float("inf"),
         agentic_cache_warmup_duration_sec=cache_warmup_duration,
+        agentic_cache_warmup_request_rate=warmup_rate,
+        agentic_cache_warmup_tpm=warmup_tpm,
+        agentic_cache_warmup_ramp_duration_sec=ramp_duration,
         warmup_requests_per_lane=requests_per_lane,
     )
 

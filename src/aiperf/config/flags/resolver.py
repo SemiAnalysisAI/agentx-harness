@@ -1734,10 +1734,13 @@ def _apply_phase_loadgen_overrides(
         _apply_continuation_dispatch,
         scenario_is_agentic,
     )
+    from aiperf.config.phases import AGENTIC_CACHE_WARMUP_LIMITS
 
     decision = phase_shape_decision or _PhaseShapeDecision()
     loadgen_set = cli.model_fields_set & _PROFILING_PHASE_OVERRIDE_FIELDS
-    agentic_set = cli.model_fields_set.intersection(_AGENTIC_REPLAY_ROUTES)
+    agentic_set = cli.model_fields_set.intersection(
+        _AGENTIC_REPLAY_ROUTES + AGENTIC_CACHE_WARMUP_LIMITS
+    )
     # Outside agentic replay, --warmup-request-concurrency targets the warmup
     # phase only, so it must not force a unique-profiling-phase lookup.
     warmup_cap_set = "warmup_request_concurrency" in cli.model_fields_set and (
@@ -1753,14 +1756,19 @@ def _apply_phase_loadgen_overrides(
     if not isinstance(phases, list) or not phases:
         return decision
 
-    target = _find_profiling_phase(phases, phase_identity or _PhaseIdentityDecision())
+    target = _find_profiling_phase(
+        phases, phase_identity or _PhaseIdentityDecision(), agentic_set
+    )
     if target is None:
         return decision
 
     _reject_loadgen_target_collisions(loadgen_set)
     _apply_loadgen_value_overrides(target, cli, loadgen_set)
     _apply_default_grace_period_override(target, cli, loadgen_set)
-    _apply_agentic_replay_fields(target, cli)
+    agentic_overrides: dict[str, Any] = {}
+    _apply_agentic_replay_fields(agentic_overrides, cli)
+    _drop_alias_spellings(target, agentic_overrides)
+    target.update(agentic_overrides)
     _apply_agentic_warmup_request_concurrency(
         target, cli, _resolved_scenario(merged, cli, scenario_decision)
     )
@@ -2367,7 +2375,7 @@ def _reject_loadgen_target_collisions(fields_set: set[str]) -> None:
 
 
 def _find_profiling_phase(
-    phases: list[Any], identity: _PhaseIdentityDecision
+    phases: list[Any], identity: _PhaseIdentityDecision, agentic_fields: set[str]
 ) -> dict[str, Any] | None:
     """Return the unique profiling-kind phase for CLI loadgen overlays.
 
@@ -2392,8 +2400,11 @@ def _find_profiling_phase(
         from aiperf.config.loader.errors import ConfigurationError
 
         names = [str(entry.get("name")) for entry in candidates]
+        flags = ", ".join(
+            f"--{key.replace('_', '-')}" for key in sorted(agentic_fields)
+        )
         raise ConfigurationError(
-            "CLI loadgen flags target the profiling phase, but this config has "
+            f"{flags + ': ' if flags else ''}CLI loadgen flags target the profiling phase, but this config has "
             f"{len(candidates)} profiling phases: {', '.join(names)}. Set the "
             "value in YAML or use an explicit phase path."
         )

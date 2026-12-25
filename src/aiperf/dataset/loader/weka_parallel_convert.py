@@ -83,6 +83,7 @@ class _WekaParentTurnDict(TypedDict):
     theoretical_prefix_cache_hit_blocks: int
     theoretical_prefix_cache_total_blocks: int
     input_kind: str | None
+    estimated_input_tokens: int
 
 
 class _WekaBranchDict(TypedDict):
@@ -476,6 +477,7 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
                 "theoretical_prefix_cache_hit_blocks": theoretical_hit_blocks,
                 "theoretical_prefix_cache_total_blocks": theoretical_total_blocks,
                 "input_kind": req.get("input_kind"),
+                "estimated_input_tokens": req["input_length"],
             }
         )
         outer_to_turn_pos[outer_idx] = len(parent_turns) - 1
@@ -717,6 +719,7 @@ def _process_task(task: _WekaTraceTask) -> _WekaProcessTaskResult:
                     "theoretical_prefix_cache_hit_blocks": theoretical_hit_blocks,
                     "theoretical_prefix_cache_total_blocks": theoretical_total_blocks,
                     "input_kind": creq.get("input_kind"),
+                    "estimated_input_tokens": creq["input_length"],
                 }
             )
         children_out.append(

@@ -364,6 +364,7 @@ async def test_payload_mmap_persists_turn_scalars(tmp_path, monkeypatch):
                 role="user",
                 raw_payload=payload,
                 max_tokens=128,
+                estimated_input_tokens=257,
                 timestamp=42.5,
                 source_kind="coding",
                 audio_duration_seconds=30.0,
@@ -382,6 +383,7 @@ async def test_payload_mmap_persists_turn_scalars(tmp_path, monkeypatch):
     entry = client.get_payload_turn("conv-1", 0)
     assert entry is not None
     assert entry.max_tokens == 128
+    assert entry.estimated_input_tokens == 257
     assert entry.timestamp == 42.5
     assert entry.source_kind == "coding"
     assert entry.audio_duration_seconds == 30.0
@@ -389,6 +391,7 @@ async def test_payload_mmap_persists_turn_scalars(tmp_path, monkeypatch):
 
     turn = turn_from_payload_turn(entry)
     assert turn.max_tokens == 128
+    assert turn.estimated_input_tokens == 257
     assert turn.timestamp == 42.5
     assert turn.source_kind == "coding"
     assert turn.audio_duration_seconds == 30.0
@@ -398,6 +401,8 @@ async def test_payload_mmap_persists_turn_scalars(tmp_path, monkeypatch):
     # (legacy PayloadOffset with only offset/size).
     legacy = PayloadOffset(offset=0, size=0)
     assert legacy.max_tokens is None
+    assert legacy.estimated_input_tokens is None
+    assert Turn().metadata().estimated_input_tokens is None
     assert legacy.source_kind is None
     assert legacy.audio_duration_seconds is None
     assert (

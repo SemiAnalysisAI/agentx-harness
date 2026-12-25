@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 from aiperf.common.enums import AgenticReplayLifecycle
+from aiperf.config.phases import AGENTIC_CACHE_WARMUP_LIMITS
 
 _logger = AIPerfLogger(__name__)
 
@@ -99,14 +100,15 @@ _AGENTIC_REPLAY_ROUTES: tuple[str, ...] = (
 )
 
 
-def _apply_agentic_replay_fields(phase: dict[str, Any], cli: CLIConfig) -> None:
-    """Copy explicitly-set AGENTIC_REPLAY phase fields onto a phase dict.
-
-    These four fields live on ``BasePhaseConfig`` (shared by profiling and
-    warmup), so the same helper feeds both converters.
-    """
+def _apply_agentic_replay_fields(
+    phase: dict[str, Any], cli: CLIConfig, *, profiling: bool = True
+) -> None:
+    """Copy explicitly-set AGENTIC_REPLAY fields onto a phase dict."""
     fields_set = cli.model_fields_set
-    for attr in _AGENTIC_REPLAY_ROUTES:
+    routes = _AGENTIC_REPLAY_ROUTES
+    if profiling:
+        routes += AGENTIC_CACHE_WARMUP_LIMITS
+    for attr in routes:
         if attr in fields_set:
             phase[attr] = getattr(cli, attr)
     # v1 parity: under a --scenario, --warmup-grace-period fed the agentic

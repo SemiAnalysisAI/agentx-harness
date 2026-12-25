@@ -77,6 +77,7 @@ from aiperf.config.otel import (
     OTelConfig,
 )
 from aiperf.config.phases import (
+    AGENTIC_CACHE_WARMUP_LIMITS,
     PhaseConfig,
 )
 from aiperf.config.runtime import (
@@ -842,6 +843,34 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
             getattr(phase, "warmup_requests_per_lane", None) is not None
             for phase in profiling_phases
         )
+        limiter_prefix = ""
+        for phase in self.phases:
+            flags = ", ".join(
+                f"--{field.replace('_', '-')}"
+                for field in AGENTIC_CACHE_WARMUP_LIMITS
+                if getattr(phase, field) is not None
+            )
+            if not flags:
+                continue
+            if not profiling_phases or phase is not profiling_phases[0]:
+                raise ValueError(f"{flags} must be set on the first profiling phase.")
+            if (
+                phase.agentic_cache_warmup_request_rate is None
+                and phase.agentic_cache_warmup_tpm is None
+            ):
+                raise ValueError(
+                    "--agentic-cache-warmup-ramp-duration requires "
+                    "--agentic-cache-warmup-request-rate or --agentic-cache-warmup-tpm."
+                )
+            if (
+                phase.agentic_cache_warmup_duration is None
+                and phase.warmup_requests_per_lane is None
+            ):
+                raise ValueError(
+                    f"{flags} requires --agentic-cache-warmup-duration or "
+                    "--warmup-requests-per-lane."
+                )
+            limiter_prefix = f"{flags}: "
         if not has_duration and not has_request_budget:
             return self
 
@@ -861,6 +890,7 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
             scenario_timing_mode = get_scenario(self.scenario).timing_mode
             if scenario_timing_mode != TimingMode.AGENTIC_REPLAY:
                 raise ValueError(
+                    f"{limiter_prefix}"
                     "agentic cache warmup requires the agentic_replay "
                     f"timing mode; scenario {self.scenario!r} locks "
                     f"timing_mode={scenario_timing_mode}."
@@ -869,6 +899,7 @@ class BenchmarkConfig(BaseConfig, BenchmarkHelpersMixin):
 
         if not _is_agentic_replay(profiling_phases):
             raise ValueError(
+                f"{limiter_prefix}"
                 "agentic cache warmup requires the agentic_replay "
                 "timing mode (set today by --scenario inferencex-agentx-mvp); "
                 "the profiling phase(s) are not agentic_replay."

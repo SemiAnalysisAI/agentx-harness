@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import re
 from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +45,24 @@ _FOREIGN_URI_SCHEMES = frozenset(
         "wss",
     }
 )
+
+
+def parse_token_budget(value: object) -> int | None:
+    """Parse positive whole tokens, allowing exact decimal K/M shorthand."""
+    if value is None:
+        return None
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdecimal() and (count := int(text)) > 0:
+            return count
+        if re.fullmatch(r"(?:[0-9]*\.)?[0-9]+[kKmM]", text):
+            scale = 1000 if text[-1].upper() == "K" else 1_000_000
+            tokens = Fraction(text[:-1]) * scale
+            if tokens > 0 and tokens.denominator == 1:
+                return tokens.numerator
+    raise ValueError("Expected a positive whole token count, e.g. 60M or 60000000")
 
 
 def normalize_http_url(url: str) -> str:

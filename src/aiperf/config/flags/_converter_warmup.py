@@ -229,7 +229,7 @@ def build_warmup(
     else:
         _warmup_pattern_type(w, cli, s)
     _warmup_ramps(w, cli, s)
-    _apply_agentic_replay_fields(w, cli)
+    _apply_agentic_replay_fields(w, cli, profiling=False)
     _warmup_concurrency_caps(
         w,
         cli,
