@@ -477,9 +477,8 @@ class AgenticReplayStrategy(AIPerfLoggerMixin):
             self.credit_issuer.set_send_pacer(
                 self._pace_burst_send, on_unsent=self._on_pressure_turn_unsent
             )
-        if (
-            self.config.phase == CreditPhase.WARMUP
-            and isinstance(getattr(self.config, "agentic_cache_warmup_tpm", None), int)
+        if self.config.phase == CreditPhase.WARMUP and isinstance(
+            getattr(self.config, "agentic_cache_warmup_tpm", None), int
         ):
             for conversation in self.conversation_source.dataset_metadata.conversations:
                 for index, turn in enumerate(conversation.turns):
