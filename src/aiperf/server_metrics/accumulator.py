@@ -29,7 +29,6 @@ from aiperf.common.models.server_metrics_models import (
     CounterMetricData,
     GaugeMetricData,
     HistogramMetricData,
-    MetricSample,
     ServerMetricsEndpointInfo,
     ServerMetricsEndpointSummary,
     ServerMetricsRecord,
@@ -64,6 +63,13 @@ _METRIC_DATA_CLASSES: dict[
     PrometheusMetricType.COUNTER: CounterMetricData,
     PrometheusMetricType.HISTOGRAM: HistogramMetricData,
 }
+
+
+def _with_reference(indices: NDArray[np.int64]) -> NDArray[np.int64]:
+    """Prepend the sample before the phase, the baseline for its deltas."""
+    if indices[0] > 0:
+        return np.concatenate(([indices[0] - 1], indices))
+    return indices
 
 
 @dataclass(slots=True)
@@ -633,18 +639,8 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
         if len(phase_indices) == 0:
             return None
 
-        filtered = ScalarTimeSeries()
+        filtered = data.take(_with_reference(phase_indices))
         first_idx = int(phase_indices[0])
-        if first_idx > 0:
-            filtered.append(
-                int(data.timestamps[first_idx - 1]),
-                MetricSample(value=float(data.values[first_idx - 1])),
-            )
-        for idx in phase_indices:
-            filtered.append(
-                int(data.timestamps[idx]),
-                MetricSample(value=float(data.values[idx])),
-            )
         return (
             filtered,
             int(data.timestamps[first_idx]),
@@ -665,23 +661,8 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
         if len(phase_indices) == 0:
             return None
 
-        filtered = HistogramTimeSeries()
+        filtered = data.take(_with_reference(phase_indices))
         first_idx = int(phase_indices[0])
-
-        def _append(idx: int) -> None:
-            filtered.append(
-                int(data.timestamps[idx]),
-                MetricSample(
-                    buckets={k: float(v) for k, v in data.get_bucket_dict(idx).items()},
-                    sum=float(data.sums[idx]),
-                    count=float(data.counts[idx]),
-                ),
-            )
-
-        if first_idx > 0:
-            _append(first_idx - 1)
-        for idx in phase_indices:
-            _append(int(idx))
         return (
             filtered,
             int(data.timestamps[first_idx]),

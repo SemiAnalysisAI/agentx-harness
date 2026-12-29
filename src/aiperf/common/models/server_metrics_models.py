@@ -3,14 +3,28 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import ClassVar, Self
+from typing import Annotated, Any, ClassVar, Self
 
-from pydantic import Field, SerializeAsAny, model_validator
+from pydantic import (
+    Field,
+    SerializationInfo,
+    SerializeAsAny,
+    SerializerFunctionWrapHandler,
+    ValidatorFunctionWrapHandler,
+    WrapSerializer,
+    WrapValidator,
+    model_validator,
+)
 
 from aiperf.common.enums import CreditPhase, PrometheusMetricType
 from aiperf.common.finite import FiniteFloat
 from aiperf.common.models.base_models import AIPerfBaseModel
 from aiperf.common.models.error_models import ErrorDetailsCount
+from aiperf.common.models.timeslice_columns import (
+    COLUMNAR_CONTEXT_KEY,
+    OMIT_COLUMNS_CONTEXT_KEY,
+    TimesliceColumns,
+)
 from aiperf.common.types import PhaseKind
 
 
@@ -383,6 +397,34 @@ class HistogramTimeslice(BaseTimeslice):
     )
 
 
+def _timeslice_validator(model: type[BaseTimeslice]) -> WrapValidator:
+    """Accept ``TimesliceColumns`` of ``model``, decoded or from the message bus."""
+
+    def validate(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        if isinstance(value, TimesliceColumns):
+            if value.model is not model:
+                raise ValueError(f"expected {model.__name__} columns")
+            return value
+        if isinstance(value, dict):
+            return TimesliceColumns.from_wire(model, value)
+        return handler(value)
+
+    return WrapValidator(validate)
+
+
+def _serialize_timeslices(
+    value: Any, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+) -> Any:
+    """Dump columns as a list of timeslices, or as columns on the message bus."""
+    if isinstance(value, TimesliceColumns):
+        if info.context and info.context.get(COLUMNAR_CONTEXT_KEY):
+            return value.to_wire()
+        if info.context and info.context.get(OMIT_COLUMNS_CONTEXT_KEY):
+            return None
+        value = list(value)
+    return handler(value)
+
+
 class ServerMetricsEndpointInfo(AIPerfBaseModel):
     """Metadata about a single endpoint's collection statistics."""
 
@@ -498,7 +540,11 @@ class GaugeSeries(BaseSeries):
     """Server gauge series."""
 
     stats: GaugeStats | None = Field(default=None, description="Gauge statistics")
-    timeslices: list[GaugeTimeslice] | None = Field(
+    timeslices: Annotated[
+        list[GaugeTimeslice] | None,
+        _timeslice_validator(GaugeTimeslice),
+        WrapSerializer(_serialize_timeslices),
+    ] = Field(
         default=None,
         description="Statistics per timeslice",
     )
@@ -537,7 +583,11 @@ class CounterSeries(BaseSeries):
         default=None,
         description="Counter statistics",
     )
-    timeslices: list[CounterTimeslice] | None = Field(
+    timeslices: Annotated[
+        list[CounterTimeslice] | None,
+        _timeslice_validator(CounterTimeslice),
+        WrapSerializer(_serialize_timeslices),
+    ] = Field(
         default=None,
         description="Statistics per timeslice",
     )
@@ -606,7 +656,11 @@ class HistogramSeries(BaseSeries):
         default=None,
         description="Histogram bucket upper bounds to delta counts during collection period (e.g., {'0.1': 2000, '+Inf': 5000})",
     )
-    timeslices: list[HistogramTimeslice] | None = Field(
+    timeslices: Annotated[
+        list[HistogramTimeslice] | None,
+        _timeslice_validator(HistogramTimeslice),
+        WrapSerializer(_serialize_timeslices),
+    ] = Field(
         default=None,
         description="Statistics per timeslice",
     )

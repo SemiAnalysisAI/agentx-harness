@@ -7,6 +7,7 @@ This module provides functions to compute statistics from time series data
 into type-specific series models (GaugeSeries, CounterSeries, HistogramSeries).
 """
 
+from collections.abc import Sequence
 from dataclasses import asdict
 
 import numpy as np
@@ -26,6 +27,7 @@ from aiperf.common.models.server_metrics_models import (
     HistogramTimeslice,
     TimeRangeFilter,
 )
+from aiperf.common.models.timeslice_columns import TimesliceColumns
 from aiperf.server_metrics.histogram_percentiles import (
     accumulate_bucket_statistics,
     compute_estimated_percentiles,
@@ -190,7 +192,7 @@ def _compute_counter_timeslices(
     time_series: ScalarTimeSeries,
     slice_duration: float,
     time_filter: TimeRangeFilter,
-) -> list[CounterTimeslice]:
+) -> Sequence[CounterTimeslice]:
     """Compute time-sliced rates for a counter metric.
 
     Divides the time range into fixed-size timeslices and computes the rate
@@ -206,7 +208,7 @@ def _compute_counter_timeslices(
         time_filter: Time filter defining benchmark time range (excludes warmup)
 
     Returns:
-        List of CounterTimeslice, one per timeslice (complete + optional partial).
+        CounterTimeslice columns, one per timeslice (complete + optional partial).
         Empty list if insufficient data.
 
     Raises:
@@ -268,20 +270,13 @@ def _compute_counter_timeslices(
     durations_s = durations_ns / NANOS_PER_SECOND
     rates = np.where(durations_s > 0, deltas / durations_s, 0)
 
-    return [
-        CounterTimeslice(
-            start_ns=int(timeslice_start),
-            end_ns=int(timeslice_end),
-            total=float(delta),
-            rate=float(rate),
-            is_complete=None
-            if complete
-            else False,  # None for complete (space-efficient)
-        )
-        for timeslice_start, timeslice_end, delta, rate, complete in zip(
-            timeslice_starts, timeslice_ends, deltas, rates, is_complete, strict=True
-        )
-    ]
+    return TimesliceColumns(
+        model=CounterTimeslice,
+        start_ns=timeslice_starts,
+        end_ns=timeslice_ends,
+        is_complete=is_complete,
+        values={"total": deltas, "rate": rates},
+    )
 
 
 def _compute_counter_stats(
@@ -360,7 +355,7 @@ def _compute_counter_stats(
     rate_per_second = total_delta / duration_seconds if duration_seconds > 0 else 0.0
 
     # Compute timeslices if slice_duration is specified
-    timeslices: list[CounterTimeslice] | None = None
+    timeslices: Sequence[CounterTimeslice] | None = None
     rate_avg = None
     rate_min = None
     rate_max = None
@@ -373,14 +368,8 @@ def _compute_counter_stats(
         if timeslices:
             # Compute rate statistics from COMPLETE timeslices only
             # Partial slices are included in output but excluded from aggregate stats
-            # is_complete=None or True means complete, False means partial
-            complete_timeslices = [
-                ts for ts in timeslices if ts.is_complete is not False
-            ]
-            if complete_timeslices:
-                slice_rates = np.array(
-                    [ts.rate for ts in complete_timeslices], dtype=np.float64
-                )
+            slice_rates = timeslices.values["rate"][timeslices.is_complete]
+            if len(slice_rates) > 0:
                 rate_avg = float(np.mean(slice_rates))
                 rate_min = float(np.min(slice_rates))
                 rate_max = float(np.max(slice_rates))
@@ -407,11 +396,26 @@ def _compute_counter_stats(
 # =============================================================================
 
 
+def _slice_means(
+    values: np.ndarray, first: np.ndarray, lengths: np.ndarray
+) -> np.ndarray:
+    """Mean of each ``values[first:first + length]``, bit-identical to ``np.mean``.
+
+    ``np.add.reduceat`` adds in a different order and changes the last digit, so
+    slices of equal length are averaged together as matrix rows instead.
+    """
+    means = np.empty(len(first))
+    for length in np.unique(lengths):
+        rows = np.flatnonzero(lengths == length)
+        means[rows] = values[first[rows, None] + np.arange(length)].mean(axis=1)
+    return means
+
+
 def _compute_gauge_timeslices(
     time_series: ScalarTimeSeries,
     slice_duration: float,
     time_filter: TimeRangeFilter,
-) -> list[GaugeTimeslice] | None:
+) -> TimesliceColumns | None:
     """Compute time-sliced statistics for a gauge metric.
 
     Divides the time range into fixed-size timeslices and computes the
@@ -430,7 +434,7 @@ def _compute_gauge_timeslices(
         time_filter: Time filter defining benchmark time range (excludes warmup)
 
     Returns:
-        List of GaugeTimeslice, one per timeslice (complete + optional partial).
+        GaugeTimeslice columns, one per timeslice (complete + optional partial).
         None if insufficient data.
 
     Raises:
@@ -468,36 +472,27 @@ def _compute_gauge_timeslices(
     if len(timeslice_ends) > 0 and timeslice_ends[-1] == filtered_timestamps[-1]:
         sample_ends[-1] = len(filtered_timestamps)
 
-    results: list[GaugeTimeslice] = []
+    # Skip timeslices with no samples (shouldn't happen with deduplication disabled)
+    kept = np.flatnonzero(sample_starts < sample_ends)
+    if len(kept) == 0:
+        return None
 
-    for slice_idx, (timeslice_start, timeslice_end, complete) in enumerate(
-        zip(timeslice_starts, timeslice_ends, is_complete, strict=True)
-    ):
-        sample_start_idx = int(sample_starts[slice_idx])
-        sample_end_idx = int(sample_ends[slice_idx])
-
-        # Skip timeslices with no samples (shouldn't happen with deduplication disabled)
-        if sample_start_idx >= sample_end_idx:
-            continue
-
-        # Get slice of values (O(1) view, not copy)
-        timeslice_values = filtered_values[sample_start_idx:sample_end_idx]
-
-        # Compute timeslice statistics
-        results.append(
-            GaugeTimeslice(
-                start_ns=int(timeslice_start),
-                end_ns=int(timeslice_end),
-                avg=float(np.mean(timeslice_values)),
-                min=float(np.min(timeslice_values)),
-                max=float(np.max(timeslice_values)),
-                is_complete=None
-                if complete
-                else False,  # None for complete (space-efficient)
-            )
-        )
-
-    return results if results else None
+    # The kept slices are contiguous in sample space, so each one runs up to the
+    # start of the next and reduceat covers exactly its samples. Only min and max
+    # use it: they do not depend on evaluation order.
+    first = sample_starts[kept]
+    samples = filtered_values[: sample_ends[kept[-1]]]
+    return TimesliceColumns(
+        model=GaugeTimeslice,
+        start_ns=timeslice_starts[kept],
+        end_ns=timeslice_ends[kept],
+        is_complete=is_complete[kept],
+        values={
+            "avg": _slice_means(filtered_values, first, sample_ends[kept] - first),
+            "min": np.minimum.reduceat(samples, first),
+            "max": np.maximum.reduceat(samples, first),
+        },
+    )
 
 
 def _compute_gauge_stats(
@@ -538,7 +533,7 @@ def _compute_gauge_stats(
 
     # Always populate stats (even for constant gauges) for consistent API
     # Compute timeslices if slice_duration is specified
-    timeslices: list[GaugeTimeslice] | None = None
+    timeslices: Sequence[GaugeTimeslice] | None = None
     if slice_duration is not None:
         timeslices = _compute_gauge_timeslices(time_series, slice_duration, time_filter)
 
@@ -577,7 +572,7 @@ def _compute_histogram_timeslices(
     time_series: HistogramTimeSeries,
     slice_duration: float,
     time_filter: TimeRangeFilter,
-) -> list[HistogramTimeslice] | None:
+) -> TimesliceColumns | None:
     """Compute time-sliced average values for a histogram metric.
 
     Divides the time range into fixed-size timeslices and computes the
@@ -593,7 +588,7 @@ def _compute_histogram_timeslices(
         time_filter: Time filter defining benchmark time range (excludes warmup)
 
     Returns:
-        List of HistogramTimeslice, one per timeslice (complete + optional partial).
+        HistogramTimeslice columns, one per timeslice (complete + optional partial).
         None if insufficient data.
 
     Raises:
@@ -625,62 +620,46 @@ def _compute_histogram_timeslices(
         return None
     timeslice_starts, timeslice_ends, is_complete = boundaries
 
-    results: list[HistogramTimeslice] = []
+    # Find last sample <= each boundary, clipped to the valid range
+    last_idx = len(timestamps) - 1
+    before = np.searchsorted(timestamps, timeslice_starts, side="right") - 1
+    after = np.searchsorted(timestamps, timeslice_ends, side="right") - 1
+    before = np.clip(before, 0, last_idx)
+    after = np.clip(after, 0, last_idx)
 
-    for timeslice_start, timeslice_end, complete in zip(
-        timeslice_starts, timeslice_ends, is_complete, strict=True
-    ):
-        # Find last sample <= boundary
-        boundary_start_idx = (
-            np.searchsorted(timestamps, timeslice_start, side="right") - 1
-        )
-        boundary_end_idx = np.searchsorted(timestamps, timeslice_end, side="right") - 1
+    sum_deltas = sums[after] - sums[before]
+    count_deltas = counts[after] - counts[before]
 
-        # Clip to valid range
-        boundary_start_idx = max(0, min(boundary_start_idx, len(timestamps) - 1))
-        boundary_end_idx = max(0, min(boundary_end_idx, len(timestamps) - 1))
+    # Skip only on counter resets (negative deltas)
+    kept = np.flatnonzero((sum_deltas >= 0) & (count_deltas >= 0))
+    if len(kept) == 0:
+        return None
+    sum_deltas, count_deltas = sum_deltas[kept], count_deltas[kept]
+    averages = np.divide(
+        sum_deltas, count_deltas, out=np.zeros(len(kept)), where=count_deltas > 0
+    )
 
-        # Compute deltas
-        sum_delta = sums[boundary_end_idx] - sums[boundary_start_idx]
-        count_delta = counts[boundary_end_idx] - counts[boundary_start_idx]
+    # A slice where any bucket went backwards keeps its totals but no buckets
+    buckets = has_buckets = None
+    if len(bucket_les) > 0:
+        bucket_deltas = bucket_counts[after[kept]] - bucket_counts[before[kept]]
+        has_buckets = ~(bucket_deltas < 0).any(axis=1)
+        buckets = bucket_deltas.astype(np.int64)
 
-        # Skip only on counter resets (negative deltas)
-        if sum_delta < 0 or count_delta < 0:
-            continue
-
-        avg_value = sum_delta / count_delta if count_delta > 0 else 0.0
-
-        # Compute bucket deltas for this timeslice
-        bucket_deltas: dict[str, int] | None = None
-        if len(bucket_les) > 0 and len(bucket_counts) > 0:
-            start_buckets = bucket_counts[boundary_start_idx]
-            end_buckets = bucket_counts[boundary_end_idx]
-            bucket_deltas: dict[str, int] = {}
-            has_reset = False
-            for i, le in enumerate(bucket_les):
-                delta = end_buckets[i] - start_buckets[i]
-                if delta < 0:
-                    has_reset = True
-                    break
-                bucket_deltas[le] = int(delta)
-            if has_reset:
-                bucket_deltas = None
-
-        results.append(
-            HistogramTimeslice(
-                start_ns=int(timeslice_start),
-                end_ns=int(timeslice_end),
-                count=int(count_delta),
-                sum=float(sum_delta),
-                avg=float(avg_value),
-                buckets=bucket_deltas,
-                is_complete=None
-                if complete
-                else False,  # None for complete (space-efficient)
-            )
-        )
-
-    return results if results else None
+    return TimesliceColumns(
+        model=HistogramTimeslice,
+        start_ns=timeslice_starts[kept],
+        end_ns=timeslice_ends[kept],
+        is_complete=is_complete[kept],
+        values={
+            "count": count_deltas.astype(np.int64),
+            "sum": sum_deltas,
+            "avg": averages,
+        },
+        bucket_les=bucket_les,
+        buckets=buckets,
+        has_buckets=has_buckets,
+    )
 
 
 def _compute_histogram_stats(
@@ -840,7 +819,7 @@ def _compute_histogram_stats(
         )
 
     # Compute timeslices if slice_duration is specified
-    timeslices: list[HistogramTimeslice] | None = None
+    timeslices: Sequence[HistogramTimeslice] | None = None
     if slice_duration is not None:
         timeslices = _compute_histogram_timeslices(
             time_series, slice_duration, time_filter
