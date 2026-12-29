@@ -372,6 +372,9 @@ class BranchOrchestrator:
         self._scheduler = scheduler
         self._accelerated_warmup_started = False
         self._handoff_snapshot_taken = False
+        # Set by ``expire_replay_deadlines`` once the phase has stopped sending.
+        # Never set for a warmup whose paused branches are handed to profiling.
+        self._schedule_stopped = False
         # child x_correlation_id -> its tree's root_correlation_id, so the
         # terminal-completion / rollback paths can decrement the right tree.
         self._child_root: dict[str, str] = {}
@@ -952,10 +955,18 @@ class BranchOrchestrator:
 
         parent_corr = credit.x_correlation_id
 
+        # A parent returning after the cutoff must not register gates for
+        # children the issuer would refuse.
+        if self._schedule_stopped and not self._issuer.can_dispatch_child_turn():
+            self._discard_undispatchable_future_joins(parent_corr)
+            self._notify_drain()
+            return False
+
         async with self._parent_locks[parent_corr]:
             branch_ids = self.get_branch_ids(credit)
             if branch_ids:
                 await self._spawn_children_and_register_gates(credit, branch_ids)
+            self._discard_undispatchable_future_joins(parent_corr)
             return self._maybe_suspend_parent(credit)
 
     async def _spawn_children_and_register_gates(
@@ -1328,6 +1339,7 @@ class BranchOrchestrator:
         # advances the parent.
         for pending in drained_gates:
             await self._release_blocked_join(pending)
+        self._discard_undispatchable_future_joins(parent_corr)
         self._notify_drain()  # all-children-rolled-back path: no credit return follows
 
     def _branch_start_timestamp_ms(self, branch) -> float | None:
@@ -1690,8 +1702,11 @@ class BranchOrchestrator:
         condition is also complete. This preserves the two-condition join
         state machine without leaving cancelled timers as phantom DAG work.
         Delayed child dispatches cancelled at the same boundary are rolled
-        back first so the joins they gated can drain.
+        back first so the joins they gated can drain. Future joins with no
+        child left to wait for are dropped when their gated turn would be
+        refused, so they do not hold the phase until the grace period expires.
         """
+        self._schedule_stopped = True
         await self._abandon_cancelled_child_dispatches()
         releasable: list[PendingBranchJoin] = []
         for parent_corr, pending in list(self._active_joins.items()):
@@ -1702,7 +1717,24 @@ class BranchOrchestrator:
                 releasable.append(pending)
         for pending in releasable:
             await self._release_blocked_join(pending)
+        for parent_corr in list(self._future_joins):
+            self._discard_undispatchable_future_joins(parent_corr)
         self._notify_drain()
+
+    def _discard_undispatchable_future_joins(self, parent_corr: str) -> None:
+        """Drop a parent's future joins that can no longer be satisfied or sent.
+
+        No-op until the phase stops sending. A join stays while any of its
+        children is outstanding or while its gated turn could still be issued.
+        """
+        if not self._schedule_stopped or parent_corr not in self._future_joins:
+            return
+        for gated_idx, pending in list(self._future_joins[parent_corr].items()):
+            if pending.total_outstanding == 0 and not self._issuer.can_dispatch_join(
+                pending.parent_agent_depth
+            ):
+                self._pop_future_join(parent_corr, gated_idx)
+        self._release_parent_slot_if_drained(parent_corr)
 
     async def _satisfy_prerequisite(
         self,
@@ -1742,6 +1774,7 @@ class BranchOrchestrator:
             return None
         outstanding.completed.add(child_corr)
         if not pending.is_satisfied:
+            self._discard_undispatchable_future_joins(parent_corr)
             return None
         if pending.is_blocked and pending.can_release:
             return self._active_joins.pop(parent_corr, None)
@@ -1799,8 +1832,10 @@ class BranchOrchestrator:
         """
         if self._cleaning_up:
             return
+        self._discard_undispatchable_future_joins(child_x_correlation_id)
         entries = self._child_to_join.get(child_x_correlation_id)
         if not entries:
+            self._notify_drain()
             return
         self.stats.children_truncated += 1
         await self._handle_child_done(child_x_correlation_id, entries)
