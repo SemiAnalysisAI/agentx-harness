@@ -27,7 +27,7 @@ from aiperf.common.models.server_metrics_models import (
     HistogramTimeslice,
     TimeRangeFilter,
 )
-from aiperf.common.models.timeslice_columns import TimesliceColumns
+from aiperf.common.models.timeslice_columns import TimesliceColumns, to_integer_column
 from aiperf.server_metrics.histogram_percentiles import (
     accumulate_bucket_statistics,
     compute_estimated_percentiles,
@@ -644,7 +644,8 @@ def _compute_histogram_timeslices(
     if len(bucket_les) > 0:
         bucket_deltas = bucket_counts[after[kept]] - bucket_counts[before[kept]]
         has_buckets = ~(bucket_deltas < 0).any(axis=1)
-        buckets = bucket_deltas.astype(np.int64)
+        bucket_deltas[~has_buckets] = 0
+        buckets = to_integer_column(bucket_deltas)
 
     return TimesliceColumns(
         model=HistogramTimeslice,
@@ -652,7 +653,7 @@ def _compute_histogram_timeslices(
         end_ns=timeslice_ends[kept],
         is_complete=is_complete[kept],
         values={
-            "count": count_deltas.astype(np.int64),
+            "count": to_integer_column(count_deltas),
             "sum": sum_deltas,
             "avg": averages,
         },
