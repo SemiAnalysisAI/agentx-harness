@@ -9,10 +9,13 @@ and numeric edge cases for ScalarTimeSeries, HistogramTimeSeries,
 ServerMetricsTimeSeries, and related components.
 """
 
+from collections.abc import Callable
+
 import numpy as np
 import pytest
+from pytest import param
 
-from aiperf.common.enums import PrometheusMetricType
+from aiperf.common.enums import CreditPhase, PrometheusMetricType
 from aiperf.common.models.server_metrics_models import (
     MetricFamily,
     MetricSample,
@@ -491,6 +494,51 @@ class TestServerMetricEntry:
 
         assert entry.metric_type == metric_type
         assert isinstance(entry.data, expected_data_type)
+
+
+class TestTake:
+    @pytest.mark.parametrize(
+        "series_type, sample",
+        [
+            param(ScalarTimeSeries, lambda i: MetricSample(value=float(i)), id="scalar"),
+            param(HistogramTimeSeries, lambda i: MetricSample(buckets={"1": i, "+Inf": 2.0 * i}, sum=3.0 * i, count=2.0 * i), id="histogram"),
+        ],
+    )  # fmt: skip
+    def test_take_ascending_indices_matches_appending_the_same_samples(
+        self,
+        series_type: type[ScalarTimeSeries | HistogramTimeSeries],
+        sample: Callable[[int], MetricSample],
+    ) -> None:
+        def build(indices: list[int]) -> ScalarTimeSeries | HistogramTimeSeries:
+            series = series_type()
+            for i in indices:
+                series.append(
+                    i * _NS,
+                    sample(i),
+                    phase=CreditPhase.WARMUP if i < 3 else CreditPhase.PROFILING,
+                    phase_index=i // 3,
+                )
+            return series
+
+        source = build([0, 1, 2, 3, 4, 5])
+        expected = build([1, 3, 4])
+        taken = source._take(np.array([1, 3, 4]))
+
+        def contents(series: ScalarTimeSeries | HistogramTimeSeries) -> list:
+            columns = [
+                series.timestamps,
+                series.get_phase_mask(CreditPhase.WARMUP),
+                series.get_phase_index_mask(1),
+            ]
+            if isinstance(series, ScalarTimeSeries):
+                columns.append(series.values)
+            else:
+                columns += [series.sums, series.counts, series.bucket_counts]
+            return [column.tolist() for column in columns]
+
+        assert contents(taken) == contents(expected)
+        if isinstance(taken, HistogramTimeSeries):
+            assert taken.bucket_les == ("1", "+Inf")
 
 
 # =============================================================================

@@ -3,7 +3,9 @@
 
 """Tests for windowed rate calculations for counters, gauges, and histograms."""
 
+import numpy as np
 import pytest
+from pytest import param
 
 from aiperf.common.constants import NANOS_PER_SECOND
 from aiperf.common.models.server_metrics_models import TimeRangeFilter
@@ -17,6 +19,7 @@ from aiperf.server_metrics.export_stats import (
 )
 from aiperf.server_metrics.storage import ServerMetricsTimeSeries
 from tests.unit.server_metrics.helpers import (
+    HistogramSnapshot,
     add_counter_samples,
     add_counter_samples_with_timestamps,
     add_gauge_samples,
@@ -489,6 +492,43 @@ class TestComputeGaugeTimeslices:
         assert windows[0].avg == 10.0  # Sample at 0s
         assert windows[1].avg == 40.0  # Sample at 3s (included at boundary)
 
+    def test_compute_gauge_timeslices_uneven_sample_counts_match_numpy(self) -> None:
+        """Slices of any length keep the exact np.mean, np.min and np.max."""
+        ts = ServerMetricsTimeSeries()
+        rng = np.random.default_rng(0)
+        samples_per_slice = [3, 200, 0, 1, 9, 3, 40]
+        slices = [
+            rng.normal(size=n) * 10.0 ** rng.integers(-9, 9, n)
+            for n in samples_per_slice
+        ]
+        add_gauge_samples_with_timestamps(
+            ts,
+            "queue_depth",
+            [
+                (i * NANOS_PER_SECOND + offset, float(value))
+                for i, values in enumerate(slices)
+                for offset, value in enumerate(values)
+            ],
+        )
+
+        windows = _compute_gauge_timeslices(
+            get_gauge(ts, "queue_depth"),
+            slice_duration=1.0,
+            time_filter=make_time_filter(end_ns=int(6.5 * NANOS_PER_SECOND)),
+        )
+
+        assert [(w.start_ns, w.avg, w.min, w.max, w.is_complete) for w in windows] == [
+            (
+                i * NANOS_PER_SECOND,
+                np.mean(values),
+                np.min(values),
+                np.max(values),
+                False if i == 6 else None,
+            )
+            for i, values in enumerate(slices)
+            if len(values)
+        ]
+
     def test_windowed_gauge_empty_data(self):
         """Test empty/insufficient data returns None."""
         ts = ServerMetricsTimeSeries()
@@ -825,6 +865,126 @@ class TestComputeHistogramTimeslices:
         assert windows[0].count == 100
         assert windows[1].count == 0  # Middle window with no observations
         assert windows[2].count == 100
+
+    @pytest.mark.parametrize(
+        "reset_snapshot, expected",
+        [
+            param(hist({"1": 2.0, "+Inf": 9.0}, 3.0, 9), [(0, 5, 5.0, 1.0, {"1": 1, "+Inf": 5}), (2, 3, 9.0, 3.0, {"1": 1, "+Inf": 3})], id="sum_reset"),
+            param(hist({"1": 2.0, "+Inf": 9.0}, 9.0, 3), [(0, 5, 5.0, 1.0, {"1": 1, "+Inf": 5}), (2, 9, 3.0, 3.0 / 9, {"1": 1, "+Inf": 3})], id="count_reset"),
+            param(hist({"1": 2.0, "+Inf": 9.0}, 9.0, 9), [(0, 5, 5.0, 1.0, {"1": 1, "+Inf": 5}), (1, 4, 4.0, 1.0, {"1": 1, "+Inf": 4}), (2, 3, 3.0, 1.0, {"1": 1, "+Inf": 3})], id="no_reset"),
+        ],
+    )  # fmt: skip
+    def test_compute_histogram_timeslices_total_reset_skips_slice(
+        self, reset_snapshot: HistogramSnapshot, expected: list[tuple]
+    ) -> None:
+        """A slice is dropped when either the sum or the count goes backwards."""
+        ts = ServerMetricsTimeSeries()
+        add_histogram_snapshots(
+            ts,
+            "latency",
+            [
+                (0, hist({"1": 0.0, "+Inf": 0.0}, 0.0, 0)),
+                (NANOS_PER_SECOND, hist({"1": 1.0, "+Inf": 5.0}, 5.0, 5)),
+                (2 * NANOS_PER_SECOND, reset_snapshot),
+                (3 * NANOS_PER_SECOND, hist({"1": 3.0, "+Inf": 12.0}, 12.0, 12)),
+            ],
+        )
+
+        windows = _compute_histogram_timeslices(
+            get_histogram(ts, "latency"),
+            slice_duration=1.0,
+            time_filter=make_time_filter(end_ns=3 * NANOS_PER_SECOND),
+        )
+
+        assert [
+            (w.start_ns, w.end_ns, w.count, w.sum, w.avg, w.buckets) for w in windows
+        ] == [
+            (i * NANOS_PER_SECOND, (i + 1) * NANOS_PER_SECOND, *totals)
+            for i, *totals in expected
+        ]
+
+    def test_compute_histogram_timeslices_late_first_sample_starts_from_it(
+        self,
+    ) -> None:
+        """Slices before the first sample are empty and a short last one is flagged."""
+        ts = ServerMetricsTimeSeries()
+        add_histogram_snapshots(
+            ts,
+            "latency",
+            [
+                (int(1.5 * NANOS_PER_SECOND), hist({"+Inf": 1.0}, 2.0, 1)),
+                (2 * NANOS_PER_SECOND, hist({"+Inf": 4.0}, 8.0, 4)),
+                (int(2.5 * NANOS_PER_SECOND), hist({"+Inf": 9.0}, 9.0, 9)),
+            ],
+        )
+
+        windows = _compute_histogram_timeslices(
+            get_histogram(ts, "latency"),
+            slice_duration=1.0,
+            time_filter=make_time_filter(end_ns=int(2.5 * NANOS_PER_SECOND)),
+        )
+
+        assert [(w.count, w.sum, w.is_complete) for w in windows] == [
+            (0, 0.0, None),
+            (3, 6.0, None),
+            (5, 1.0, False),
+        ]
+
+    def test_compute_histogram_timeslices_every_slice_reset_returns_none(self) -> None:
+        """No slices survive when the only one spans a reset."""
+        ts = ServerMetricsTimeSeries()
+        add_histogram_snapshots(
+            ts,
+            "latency",
+            [
+                (0, hist({"+Inf": 5.0}, 5.0, 5)),
+                (NANOS_PER_SECOND, hist({"+Inf": 1.0}, 1.0, 1)),
+            ],
+        )
+
+        windows = _compute_histogram_timeslices(
+            get_histogram(ts, "latency"),
+            slice_duration=1.0,
+            time_filter=make_time_filter(end_ns=NANOS_PER_SECOND),
+        )
+
+        assert windows is None
+
+    @pytest.mark.parametrize(
+        "buckets, expected",
+        [
+            param(
+                [{"1": 1.0, "+Inf": 2.0}, {"1": 0.0, "+Inf": 4.0}, {"1": 3.0, "+Inf": 5.0}],
+                [None, {"1": 3, "+Inf": 1}],
+                id="bucket_reset",
+            ),
+            param([{}, {}, {}], [None, None], id="no_buckets"),
+        ],
+    )  # fmt: skip
+    def test_compute_histogram_timeslices_missing_buckets_keeps_totals(
+        self,
+        buckets: list[dict[str, float]],
+        expected: list[dict[str, int] | None],
+    ) -> None:
+        """Slices without usable buckets still report count, sum and avg."""
+        ts = ServerMetricsTimeSeries()
+        add_histogram_snapshots(
+            ts,
+            "latency",
+            [
+                (i * NANOS_PER_SECOND, hist(snapshot, 6.0 * i, 2 * i))
+                for i, snapshot in enumerate(buckets)
+            ],
+        )
+
+        windows = _compute_histogram_timeslices(
+            get_histogram(ts, "latency"),
+            slice_duration=1.0,
+            time_filter=make_time_filter(end_ns=2 * NANOS_PER_SECOND),
+        )
+
+        assert [w.buckets for w in windows] == expected
+        assert [(w.count, w.sum, w.avg) for w in windows] == [(2, 6.0, 3.0)] * 2
 
     def test_windowed_histogram_empty_data(self) -> None:
         """Test histogram with insufficient data returns None."""

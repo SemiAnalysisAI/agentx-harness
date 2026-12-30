@@ -407,6 +407,21 @@ def _compute_counter_stats(
 # =============================================================================
 
 
+def _slice_means(
+    values: np.ndarray, first: np.ndarray, lengths: np.ndarray
+) -> np.ndarray:
+    """Mean of each ``values[first:first + length]``, bit-identical to ``np.mean``.
+
+    ``np.add.reduceat`` adds in a different order and changes the last digit, so
+    slices of equal length are averaged together as matrix rows instead.
+    """
+    means = np.empty(len(first))
+    for length in np.unique(lengths):
+        rows = np.flatnonzero(lengths == length)
+        means[rows] = values[first[rows, None] + np.arange(length)].mean(axis=1)
+    return means
+
+
 def _compute_gauge_timeslices(
     time_series: ScalarTimeSeries,
     slice_duration: float,
@@ -468,36 +483,34 @@ def _compute_gauge_timeslices(
     if len(timeslice_ends) > 0 and timeslice_ends[-1] == filtered_timestamps[-1]:
         sample_ends[-1] = len(filtered_timestamps)
 
-    results: list[GaugeTimeslice] = []
+    kept = np.flatnonzero(sample_starts < sample_ends)
 
-    for slice_idx, (timeslice_start, timeslice_end, complete) in enumerate(
-        zip(timeslice_starts, timeslice_ends, is_complete, strict=True)
-    ):
-        sample_start_idx = int(sample_starts[slice_idx])
-        sample_end_idx = int(sample_ends[slice_idx])
-
-        # Skip timeslices with no samples (shouldn't happen with deduplication disabled)
-        if sample_start_idx >= sample_end_idx:
-            continue
-
-        # Get slice of values (O(1) view, not copy)
-        timeslice_values = filtered_values[sample_start_idx:sample_end_idx]
-
-        # Compute timeslice statistics
-        results.append(
-            GaugeTimeslice(
-                start_ns=int(timeslice_start),
-                end_ns=int(timeslice_end),
-                avg=float(np.mean(timeslice_values)),
-                min=float(np.min(timeslice_values)),
-                max=float(np.max(timeslice_values)),
-                is_complete=None
-                if complete
-                else False,  # None for complete (space-efficient)
-            )
+    # Every sample is in one kept slice, so each slice ends where the next one
+    # starts and reduceat covers exactly its samples.
+    first = sample_starts[kept]
+    columns = (
+        timeslice_starts[kept],
+        timeslice_ends[kept],
+        _slice_means(filtered_values, first, sample_ends[kept] - first),
+        np.minimum.reduceat(filtered_values, first),
+        np.maximum.reduceat(filtered_values, first),
+        is_complete[kept],
+    )
+    return [
+        GaugeTimeslice(
+            start_ns=start_ns,
+            end_ns=end_ns,
+            avg=avg,
+            min=minimum,
+            max=maximum,
+            is_complete=None
+            if complete
+            else False,  # None for complete (space-efficient)
         )
-
-    return results if results else None
+        for start_ns, end_ns, avg, minimum, maximum, complete in zip(
+            *(column.tolist() for column in columns), strict=True
+        )
+    ]
 
 
 def _compute_gauge_stats(
@@ -573,6 +586,18 @@ def _compute_gauge_stats(
 # =============================================================================
 
 
+def _bucket_deltas(
+    bucket_les: tuple[str, ...], bucket_counts: np.ndarray, start: int, end: int
+) -> dict[str, int] | None:
+    """Increase of each bucket, or None without buckets or if any went backwards."""
+    if len(bucket_les) == 0:
+        return None
+    deltas = bucket_counts[end] - bucket_counts[start]
+    if (deltas < 0).any():
+        return None
+    return dict(zip(bucket_les, map(int, deltas.tolist()), strict=True))
+
+
 def _compute_histogram_timeslices(
     time_series: HistogramTimeSeries,
     slice_duration: float,
@@ -625,62 +650,50 @@ def _compute_histogram_timeslices(
         return None
     timeslice_starts, timeslice_ends, is_complete = boundaries
 
-    results: list[HistogramTimeslice] = []
+    # Find last sample <= each boundary, or the first sample if none precedes it
+    before = np.searchsorted(timestamps, timeslice_starts, side="right") - 1
+    after = np.searchsorted(timestamps, timeslice_ends, side="right") - 1
+    before = np.maximum(before, 0)
+    after = np.maximum(after, 0)
 
-    for timeslice_start, timeslice_end, complete in zip(
-        timeslice_starts, timeslice_ends, is_complete, strict=True
-    ):
-        # Find last sample <= boundary
-        boundary_start_idx = (
-            np.searchsorted(timestamps, timeslice_start, side="right") - 1
+    sum_deltas = sums[after] - sums[before]
+    count_deltas = counts[after] - counts[before]
+
+    # Skip only on counter resets (negative deltas)
+    kept = np.flatnonzero(~((sum_deltas < 0) | (count_deltas < 0)))
+    if len(kept) == 0:
+        return None
+    sum_deltas, count_deltas = sum_deltas[kept], count_deltas[kept]
+    averages = np.divide(
+        sum_deltas, count_deltas, out=np.zeros(len(kept)), where=count_deltas > 0
+    )
+
+    columns = (
+        timeslice_starts[kept],
+        timeslice_ends[kept],
+        count_deltas,
+        sum_deltas,
+        averages,
+        is_complete[kept],
+        before[kept],
+        after[kept],
+    )
+    return [
+        HistogramTimeslice(
+            start_ns=start_ns,
+            end_ns=end_ns,
+            count=int(count),
+            sum=total,
+            avg=average,
+            buckets=_bucket_deltas(bucket_les, bucket_counts, start_idx, end_idx),
+            is_complete=None
+            if complete
+            else False,  # None for complete (space-efficient)
         )
-        boundary_end_idx = np.searchsorted(timestamps, timeslice_end, side="right") - 1
-
-        # Clip to valid range
-        boundary_start_idx = max(0, min(boundary_start_idx, len(timestamps) - 1))
-        boundary_end_idx = max(0, min(boundary_end_idx, len(timestamps) - 1))
-
-        # Compute deltas
-        sum_delta = sums[boundary_end_idx] - sums[boundary_start_idx]
-        count_delta = counts[boundary_end_idx] - counts[boundary_start_idx]
-
-        # Skip only on counter resets (negative deltas)
-        if sum_delta < 0 or count_delta < 0:
-            continue
-
-        avg_value = sum_delta / count_delta if count_delta > 0 else 0.0
-
-        # Compute bucket deltas for this timeslice
-        bucket_deltas: dict[str, int] | None = None
-        if len(bucket_les) > 0 and len(bucket_counts) > 0:
-            start_buckets = bucket_counts[boundary_start_idx]
-            end_buckets = bucket_counts[boundary_end_idx]
-            bucket_deltas: dict[str, int] = {}
-            has_reset = False
-            for i, le in enumerate(bucket_les):
-                delta = end_buckets[i] - start_buckets[i]
-                if delta < 0:
-                    has_reset = True
-                    break
-                bucket_deltas[le] = int(delta)
-            if has_reset:
-                bucket_deltas = None
-
-        results.append(
-            HistogramTimeslice(
-                start_ns=int(timeslice_start),
-                end_ns=int(timeslice_end),
-                count=int(count_delta),
-                sum=float(sum_delta),
-                avg=float(avg_value),
-                buckets=bucket_deltas,
-                is_complete=None
-                if complete
-                else False,  # None for complete (space-efficient)
-            )
+        for start_ns, end_ns, count, total, average, complete, start_idx, end_idx in zip(
+            *(column.tolist() for column in columns), strict=True
         )
-
-    return results if results else None
+    ]
 
 
 def _compute_histogram_stats(

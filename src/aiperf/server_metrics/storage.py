@@ -483,6 +483,19 @@ class ScalarTimeSeries:
         self._note_access(max(0, idx - 1), self._size + 1)
         self._size += 1
 
+    def _take(self, indices: NDArray[np.int64]) -> Self:
+        """Copy the samples at ``indices`` into a new series.
+
+        ``indices`` must be non-empty, ascending and within ``[0, len(self))``.
+        """
+        taken = type(self)()
+        taken._timestamps = self._timestamps[indices]
+        taken._values = self._values[indices]
+        taken._phase_codes = self._phase_codes[indices]
+        taken._phase_indices = self._phase_indices[indices]
+        taken._size = len(indices)
+        return taken
+
     def _note_access(self, start: int, stop: int) -> None:
         """Report compared, appended, shifted, or copied rows to the backing store."""
         if self._on_access is not None:
@@ -806,6 +819,22 @@ class HistogramTimeSeries:
         self._bucket_counts[idx] = bucket_row
         self._note_access(max(0, idx - 1), self._size + 1)
         self._size += 1
+
+    def _take(self, indices: NDArray[np.int64]) -> Self:
+        """Copy the snapshots at ``indices`` into a new series.
+
+        ``indices`` must be non-empty, ascending and within ``[0, len(self))``.
+        """
+        taken = type(self)()
+        taken._timestamps = self._timestamps[indices]
+        taken._sums = self._sums[indices]
+        taken._counts = self._counts[indices]
+        taken._phase_codes = self._phase_codes[indices]
+        taken._phase_indices = self._phase_indices[indices]
+        taken._bucket_les = self._bucket_les
+        taken._bucket_counts = self._bucket_counts[indices]
+        taken._size = len(indices)
+        return taken
 
     def _note_access(self, start: int, stop: int) -> None:
         """Report compared, appended, shifted, or copied rows to the backing store."""
