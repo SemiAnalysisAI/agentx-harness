@@ -3,9 +3,9 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import ClassVar, Self
+from typing import Annotated, ClassVar, Literal, Self
 
-from pydantic import Field, SerializeAsAny, model_validator
+from pydantic import Discriminator, Field, SerializeAsAny, model_validator
 
 from aiperf.common.enums import CreditPhase, PrometheusMetricType
 from aiperf.common.finite import FiniteFloat
@@ -633,7 +633,7 @@ class BaseServerMetricData(AIPerfBaseModel):
 class GaugeMetricData(BaseServerMetricData):
     """Server gauge metric data."""
 
-    type: PrometheusMetricType = PrometheusMetricType.GAUGE
+    type: Literal[PrometheusMetricType.GAUGE] = PrometheusMetricType.GAUGE
 
     series: list[GaugeSeries] = Field(
         default_factory=list,
@@ -644,7 +644,7 @@ class GaugeMetricData(BaseServerMetricData):
 class CounterMetricData(BaseServerMetricData):
     """Server counter metric data."""
 
-    type: PrometheusMetricType = PrometheusMetricType.COUNTER
+    type: Literal[PrometheusMetricType.COUNTER] = PrometheusMetricType.COUNTER
 
     series: list[CounterSeries] = Field(
         default_factory=list,
@@ -655,7 +655,7 @@ class CounterMetricData(BaseServerMetricData):
 class HistogramMetricData(BaseServerMetricData):
     """Server histogram metric data."""
 
-    type: PrometheusMetricType = PrometheusMetricType.HISTOGRAM
+    type: Literal[PrometheusMetricType.HISTOGRAM] = PrometheusMetricType.HISTOGRAM
 
     series: list[HistogramSeries] = Field(
         default_factory=list,
@@ -674,12 +674,18 @@ class UnknownMetricData(BaseServerMetricData):
     can tell a real `gauge` apart from an exporter-untyped scalar.
     """
 
-    type: PrometheusMetricType = PrometheusMetricType.UNKNOWN
+    type: Literal[PrometheusMetricType.UNKNOWN] = PrometheusMetricType.UNKNOWN
 
     series: list[GaugeSeries] = Field(
         default_factory=list,
         description="Statistics for each unique endpoint + label combination",
     )
+
+
+ServerMetricData = Annotated[
+    GaugeMetricData | CounterMetricData | HistogramMetricData | UnknownMetricData,
+    Discriminator("type"),
+]
 
 
 class ServerMetricsExportData(AIPerfBaseModel):
@@ -714,30 +720,11 @@ class ServerMetricsExportData(AIPerfBaseModel):
         description="Benchmark phase represented by the top-level metrics field. "
         "Kept as profiling for backward compatibility.",
     )
-    metrics: SerializeAsAny[
-        dict[
-            str,
-            GaugeMetricData
-            | CounterMetricData
-            | HistogramMetricData
-            | UnknownMetricData,
-        ]
-    ] = Field(
+    metrics: SerializeAsAny[dict[str, ServerMetricData]] = Field(
         default_factory=dict,
         description="Metrics keyed by name, each with type-specific series stats",
     )
-    warmup_metrics: (
-        SerializeAsAny[
-            dict[
-                str,
-                GaugeMetricData
-                | CounterMetricData
-                | HistogramMetricData
-                | UnknownMetricData,
-            ]
-        ]
-        | None
-    ) = Field(
+    warmup_metrics: SerializeAsAny[dict[str, ServerMetricData]] | None = Field(
         default=None,
         description="Server metrics aggregated only over the warmup phase. "
         "Absent when no warmup phase ran or no warmup server metrics were collected.",
@@ -761,15 +748,7 @@ class ServerMetricsEndpointSummary(AIPerfBaseModel):
     info: ServerMetricsEndpointInfo = Field(
         description="Collection statistics for this endpoint"
     )
-    metrics: SerializeAsAny[
-        dict[
-            str,
-            GaugeMetricData
-            | CounterMetricData
-            | HistogramMetricData
-            | UnknownMetricData,
-        ]
-    ] = Field(
+    metrics: SerializeAsAny[dict[str, ServerMetricData]] = Field(
         default_factory=dict,
         description="All metrics keyed by metric name, with type-specific series stats",
     )

@@ -2,16 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import math
+from collections.abc import Callable
 
+import orjson
 import pytest
 from pydantic import ValidationError
+from pytest import param
 
-from aiperf.common.models import ErrorDetails, ErrorDetailsCount
+from aiperf.common.models import AIPerfBaseModel, ErrorDetails, ErrorDetailsCount
 from aiperf.common.models.server_metrics_models import (
+    CounterMetricData,
+    GaugeMetricData,
+    HistogramMetricData,
     MetricFamily,
     MetricSample,
+    ServerMetricsEndpointSummary,
+    ServerMetricsExportData,
     ServerMetricsRecord,
     ServerMetricsResults,
+    UnknownMetricData,
 )
 from aiperf.server_metrics.storage import (
     ServerMetricKey,
@@ -314,3 +323,95 @@ class TestServerMetricsResults:
 
         assert len(results.error_summary) == 1
         assert results.error_summary[0].count == 5
+
+
+def _export_data(metrics: dict) -> dict:
+    return {
+        "summary": {
+            "endpoints_configured": ["localhost:8000"],
+            "endpoints_successful": ["localhost:8000"],
+            "start_time": "2026-01-01T00:00:00",
+            "end_time": "2026-01-01T00:01:00",
+        },
+        "metrics": metrics,
+    }
+
+
+def _warmup_export_data(metrics: dict) -> dict:
+    return _export_data({}) | {"warmup_metrics": metrics}
+
+
+def _endpoint_summary(metrics: dict) -> dict:
+    return {
+        "endpoint_url": "http://localhost:8000/metrics",
+        "info": {
+            "total_fetches": 1,
+            "first_fetch_ns": 1,
+            "last_fetch_ns": 2,
+            "avg_fetch_latency_ms": 1.0,
+            "unique_updates": 1,
+            "first_update_ns": 1,
+            "last_update_ns": 2,
+            "duration_seconds": 1.0,
+            "avg_update_interval_ms": 1.0,
+        },
+        "metrics": metrics,
+    }
+
+
+@pytest.mark.parametrize(
+    "model, field, payload",
+    [
+        param(ServerMetricsExportData, "metrics", _export_data, id="export"),
+        param(ServerMetricsExportData, "warmup_metrics", _warmup_export_data, id="warmup"),
+        param(ServerMetricsEndpointSummary, "metrics", _endpoint_summary, id="endpoint"),
+    ],
+)  # fmt: skip
+class TestServerMetricData:
+    def test_json_round_trip_keeps_metric_types(
+        self,
+        model: type[AIPerfBaseModel],
+        field: str,
+        payload: Callable[[dict], dict],
+    ) -> None:
+        metrics = {
+            "gauge": GaugeMetricData(description="d"),
+            "counter": CounterMetricData(description="d"),
+            "histogram": HistogramMetricData(description="d"),
+            "unknown": UnknownMetricData(description="d"),
+        }
+        original = model.model_validate(payload(metrics))
+
+        decoded = model.model_validate_json(original.model_dump_json(exclude_none=True))
+
+        assert decoded == original
+        assert {name: type(m) for name, m in getattr(decoded, field).items()} == {
+            name: type(m) for name, m in metrics.items()
+        }
+
+    @pytest.mark.parametrize(
+        "metric, expected_error",
+        [
+            param({"type": "histogram", "series": "bad"}, (("histogram", "series"), "list_type"), id="invalid_histogram"),
+            param({"series": []}, ((), "union_tag_not_found"), id="missing_type"),
+            param({"type": "GAUGE", "series": []}, ((), "union_tag_invalid"), id="wrong_case_type"),
+            param({"type": "summary", "series": []}, ((), "union_tag_invalid"), id="summary_type"),
+        ],
+    )  # fmt: skip
+    def test_invalid_metric_reports_one_error(
+        self,
+        model: type[AIPerfBaseModel],
+        field: str,
+        payload: Callable[[dict], dict],
+        metric: dict,
+        expected_error: tuple[tuple[str, ...], str],
+    ) -> None:
+        data = orjson.dumps(payload({"m": {"description": "d"} | metric}))
+
+        with pytest.raises(ValidationError) as exc_info:
+            model.model_validate_json(data)
+
+        loc, error_type = expected_error
+        assert [(e["loc"], e["type"]) for e in exc_info.value.errors()] == [
+            ((field, "m", *loc), error_type)
+        ]
