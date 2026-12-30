@@ -91,6 +91,7 @@ from aiperf.common.protocols import (
 )
 from aiperf.common.scenario.context_overflow import is_context_overflow_response
 from aiperf.common.scenario.registry import get_scenario
+from aiperf.common.trace_images import render_images
 from aiperf.config.adaptive_scale_phase import (
     sla_filters_require_first_token_observation,
 )
@@ -2021,6 +2022,9 @@ class Worker(BaseComponentService, ProcessHealthMixin):
             media_uuids=self._cache_bust_media_uuids_enabled,
         )
         self._maybe_warn_cache_bust_silent_drop(session, credit)
+        await render_images(
+            _effective_prefix_turns(session), credit.cache_bust_marker or ""
+        )
 
         request_info = self._create_request_info(
             session=session,

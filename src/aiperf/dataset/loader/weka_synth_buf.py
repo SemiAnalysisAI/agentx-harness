@@ -13,7 +13,7 @@ import bisect
 import math
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from aiperf.common.aiperf_logger import AIPerfLogger
 
@@ -40,7 +40,7 @@ class TurnDelta:
     ``init_turn_0`` / ``advance_turn`` call.
     """
 
-    delta_messages: list[dict[str, str]]
+    delta_messages: list[dict[str, Any]]
     reset_context: bool
 
 
@@ -65,7 +65,7 @@ class RoleSegment:
     start: int
     """Token position of the first token."""
     tokens: list[int]
-    content: str
+    content: str | list[dict[str, Any]]
     tool_result_turn: int | None = None
     """Set on a user segment whose content is the tool output answering the
     immediately-preceding assistant segment's tool call. Holds the turn index
@@ -162,7 +162,7 @@ class ConversationReconstructor:
     block_size: int
     decode_block_tokens: Callable[[list[int]], list[int]]
     sample_partial_tail_tokens: Callable[[int, str], list[int]]
-    decode_tokens_to_text: Callable[[list[int]], str]
+    decode_tokens_to_text: Callable[[list[int]], str | list[dict[str, Any]]]
     bpe_stable_terminator_tokens: list[int] = field(default_factory=list)
     tool_shaped_messages: bool = False
     """When True, ``turn_delta`` emits marked tool-result user segments in
@@ -529,6 +529,15 @@ class ConversationReconstructor:
             # message — decided up front and stable across every turn, so the
             # rendered prefix never diverges and KV-cache reuse holds.
             asst_blocks = min(asst_blocks, max_asst_blocks)
+        # Images (negative tokens) belong to the user, so the assistant stops there.
+        asst_blocks = next(
+            (
+                b
+                for b in range(asst_blocks)
+                if region[max(0, (first + b) * bs - cut)] < 0
+            ),
+            asst_blocks,
+        )
         if asst_blocks > 0 and (first + asst_blocks) * bs >= curr_in_tokens:
             # Wire invariant: every turn must end with a user message. When
             # the assistant would consume the entire new region, hand its last
