@@ -370,6 +370,15 @@ class ScalarTimeSeries:
         self._phase_codes[idx] = phase_code
         self._size += 1
 
+    def take(self, indices: NDArray[np.int64]) -> Self:
+        """Copy the samples at ``indices`` (ascending) into an untagged series."""
+        taken = type(self)()
+        taken._timestamps = self._timestamps[indices]
+        taken._values = self._values[indices]
+        taken._phase_codes = np.full(len(indices), _PHASE_NONE, np.int8)
+        taken._size = len(indices)
+        return taken
+
     @property
     def timestamps(self) -> NDArray[np.int64]:
         """Nanosecond timestamps for each data point, in sorted order.
@@ -652,6 +661,19 @@ class HistogramTimeSeries:
         self._phase_codes[idx] = phase_code
         self._bucket_counts[idx] = bucket_row
         self._size += 1
+
+    def take(self, indices: NDArray[np.int64]) -> Self:
+        """Copy the snapshots at ``indices`` (ascending) into an untagged series."""
+        taken = type(self)()
+        taken._timestamps = self._timestamps[indices]
+        taken._sums = self._sums[indices]
+        taken._counts = self._counts[indices]
+        taken._phase_codes = np.full(len(indices), _PHASE_NONE, np.int8)
+        taken._bucket_les = self._bucket_les
+        if self._bucket_counts is not None:
+            taken._bucket_counts = self._bucket_counts[indices]
+        taken._size = len(indices)
+        return taken
 
     def _warn_on_bucket_schema_mismatch(
         self, sample_bucket_keys: set[str], expected_bucket_keys: set[str]
