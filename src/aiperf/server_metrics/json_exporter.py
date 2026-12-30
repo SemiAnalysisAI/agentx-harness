@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from datetime import datetime
+from typing import Any
 
 import orjson
 
@@ -20,9 +21,16 @@ from aiperf.common.models.server_metrics_models import (
     TimeRangeFilter,
     UnknownMetricData,
 )
+from aiperf.common.models.timeslice_columns import (
+    OMIT_COLUMNS_CONTEXT_KEY,
+    TimesliceColumns,
+)
 from aiperf.exporters.exporter_config import ExporterConfig, FileExportInfo
 from aiperf.exporters.metrics_base_exporter import MetricsBaseExporter
 from aiperf.server_metrics.units import infer_unit
+
+# metrics > name > series > item > timeslices
+_TIMESLICES_DEPTH = 5
 
 
 class ServerMetricsJsonExporter(MetricsBaseExporter):
@@ -141,10 +149,26 @@ class ServerMetricsJsonExporter(MetricsBaseExporter):
             input_config=input_config,
         )
 
-        return orjson.dumps(
-            scrub_non_finite(export_data.model_dump(mode="json", exclude_none=True)),
-            option=orjson.OPT_INDENT_2,
-        ).decode()
+        payload = scrub_non_finite(
+            export_data.model_dump(
+                mode="json", exclude_none=True, context={OMIT_COLUMNS_CONTEXT_KEY: True}
+            )
+        )
+        self._attach_timeslices(payload["metrics"], metrics)
+        self._attach_timeslices(payload.get("warmup_metrics", {}), warmup_metrics)
+        return orjson.dumps(payload, option=orjson.OPT_INDENT_2).decode()
+
+    @staticmethod
+    def _attach_timeslices(dumped: dict[str, Any], metrics: dict[str, Any]) -> None:
+        """Fill in the timeslice columns left out of the dump, pre-rendered."""
+        for name, metric_data in metrics.items():
+            for target, series in zip(
+                dumped[name]["series"], metric_data.series, strict=True
+            ):
+                if isinstance(series.timeslices, TimesliceColumns):
+                    target["timeslices"] = series.timeslices.to_json_fragment(
+                        _TIMESLICES_DEPTH
+                    )
 
     def _build_phase_time_ranges(self) -> dict[str, TimeRangeFilter]:
         """Build per-phase export time ranges, skipping degenerate windows.

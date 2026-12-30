@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+import orjson
 from pydantic import Field
 
 from aiperf.common.enums import MessageType
 from aiperf.common.messages.service_messages import BaseServiceMessage
 from aiperf.common.models import ErrorDetails, ServerMetricsRecord
 from aiperf.common.models.server_metrics_models import ProcessServerMetricsResult
+from aiperf.common.models.timeslice_columns import COLUMNAR_CONTEXT_KEY
 from aiperf.common.types import MessageTypeT
 
 
@@ -66,3 +68,13 @@ class ProcessServerMetricsResultMessage(BaseServiceMessage):
     server_metrics_result: ProcessServerMetricsResult = Field(
         description="The processed server metrics results"
     )
+
+    def to_json_bytes(self) -> bytes:
+        """Serialize for the bus with timeslices as columns, not one object each."""
+        return orjson.dumps(
+            self.model_dump(
+                exclude_none=True,
+                mode="json",
+                context={"include_internal": True, COLUMNAR_CONTEXT_KEY: True},
+            )
+        )

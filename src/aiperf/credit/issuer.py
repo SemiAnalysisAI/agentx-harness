@@ -187,6 +187,20 @@ class CreditIssuer:
             and self._stop_checker.can_start_new_session()
         )
 
+    def can_dispatch_child_turn(self) -> bool:
+        """True if a DAG child turn would pass the stop checks right now."""
+        return not self._issuing_stopped and self._stop_checker.can_send_child_turn()
+
+    def can_dispatch_join(self, parent_agent_depth: int) -> bool:
+        """True if a parent's gated (join) turn would pass the stop checks right now.
+
+        Side-effect free. Uses the same check ``_issue_credit_ready`` applies to
+        a continuation at this depth.
+        """
+        if parent_agent_depth > 0:
+            return self.can_dispatch_child_turn()
+        return not self._issuing_stopped and self._stop_checker.can_send_any_turn()
+
     async def acquire_lane_credit(
         self,
         root_correlation_id: str | None,
