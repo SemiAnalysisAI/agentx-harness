@@ -1454,6 +1454,16 @@ class _ServerMetricsSettings(BaseSettings):
         "labels. Exceeding the limit stops collection with an explicit error "
         "while inference results still export.",
     )
+    EXPORT_WORKERS: int = Field(
+        default=1,
+        ge=0,
+        le=256,
+        description="Worker processes that compute the final server-metrics "
+        "statistics and render server_metrics_export.json. 0 picks the count: the "
+        "smallest of 8, the CPUs this process may use, and the number of series. "
+        "Any other value is still limited by those CPUs and series. The output "
+        "does not depend on it. Linux only; elsewhere the work runs in-process.",
+    )
 
     COLLECTION_FLUSH_PERIOD: float = Field(
         ge=0.0,

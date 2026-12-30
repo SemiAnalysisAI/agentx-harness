@@ -27,6 +27,7 @@ from aiperf.common.models.timeslice_columns import (
 )
 from aiperf.exporters.exporter_config import ExporterConfig, FileExportInfo
 from aiperf.exporters.metrics_base_exporter import MetricsBaseExporter
+from aiperf.server_metrics.forked_map import forked_map, resolve_workers
 from aiperf.server_metrics.units import infer_unit
 
 # metrics > name > series > item > timeslices
@@ -154,21 +155,31 @@ class ServerMetricsJsonExporter(MetricsBaseExporter):
                 mode="json", exclude_none=True, context={OMIT_COLUMNS_CONTEXT_KEY: True}
             )
         )
-        self._attach_timeslices(payload["metrics"], metrics)
-        self._attach_timeslices(payload.get("warmup_metrics", {}), warmup_metrics)
+        self._attach_timeslices(
+            (payload["metrics"], metrics),
+            (payload.get("warmup_metrics", {}), warmup_metrics),
+        )
         return orjson.dumps(payload, option=orjson.OPT_INDENT_2).decode()
 
     @staticmethod
-    def _attach_timeslices(dumped: dict[str, Any], metrics: dict[str, Any]) -> None:
+    def _attach_timeslices(*sections: tuple[dict[str, Any], dict[str, Any]]) -> None:
         """Fill in the timeslice columns left out of the dump, pre-rendered."""
-        for name, metric_data in metrics.items():
-            for target, series in zip(
-                dumped[name]["series"], metric_data.series, strict=True
-            ):
-                if isinstance(series.timeslices, TimesliceColumns):
-                    target["timeslices"] = series.timeslices.to_json_fragment(
-                        _TIMESLICES_DEPTH
-                    )
+        targets: list[dict[str, Any]] = []
+        columns: list[TimesliceColumns] = []
+        for dumped, metrics in sections:
+            for name, metric_data in metrics.items():
+                for target, series in zip(
+                    dumped[name]["series"], metric_data.series, strict=True
+                ):
+                    if isinstance(series.timeslices, TimesliceColumns):
+                        targets.append(target)
+                        columns.append(series.timeslices)
+        workers = resolve_workers(len(columns), "render")
+        rendered = forked_map(
+            lambda column: column.to_json(_TIMESLICES_DEPTH), columns, workers
+        )
+        for target, timeslices in zip(targets, rendered, strict=True):
+            target["timeslices"] = orjson.Fragment(timeslices)
 
     def _build_phase_time_ranges(self) -> dict[str, TimeRangeFilter]:
         """Build per-phase export time ranges, skipping degenerate windows.

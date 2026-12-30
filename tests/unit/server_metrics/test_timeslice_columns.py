@@ -143,7 +143,7 @@ def test_fragment_matches_model_dump(kind: str) -> None:
     assert isinstance(columns, TimesliceColumns)
     models = [s.model_dump(mode="json", exclude_none=True) for s in columns]
     for depth in range(7):
-        payload, expected = columns.to_json_fragment(depth), models
+        payload, expected = orjson.Fragment(columns.to_json(depth)), models
         for _ in range(depth):
             payload, expected = {"k": payload}, {"k": expected}
         assert orjson.dumps(payload, option=orjson.OPT_INDENT_2) == orjson.dumps(
@@ -275,7 +275,7 @@ def test_large_histogram_counts_stay_positive(count: int) -> None:
         assert columns[0].count == count
         assert columns[0].buckets == {"1": 1, "+Inf": count}
         assert columns[1].buckets is None
-        exported = orjson.loads(orjson.dumps(columns.to_json_fragment(0)))
+        exported = orjson.loads(columns.to_json(0))
         assert exported[0]["count"] == exported[0]["buckets"]["+Inf"] == count
 
 

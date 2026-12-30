@@ -197,7 +197,7 @@ class TimesliceColumns(Sequence):
                     row["buckets"] = dict(zip(self.bucket_les, counts, strict=True))
         return iter(rows)
 
-    def to_json_fragment(self, depth: int) -> orjson.Fragment:
+    def to_json(self, depth: int) -> bytes:
         """Render as ``orjson.OPT_INDENT_2`` would for a list nested ``depth`` deep.
 
         orjson writes fragments verbatim, so the list is rendered inside
@@ -209,7 +209,7 @@ class TimesliceColumns(Sequence):
         prefix = sum(2 + 2 * level for level in range(1, depth + 1))
         suffix = sum(2 + 2 * level for level in range(depth))
         rendered = orjson.dumps(payload, option=orjson.OPT_INDENT_2)
-        return orjson.Fragment(rendered[prefix : len(rendered) - suffix])
+        return rendered[prefix : len(rendered) - suffix]
 
     def to_wire(self) -> dict[str, Any]:
         """Encode the columns as base64 for the JSON message bus."""

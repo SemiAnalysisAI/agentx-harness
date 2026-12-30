@@ -41,10 +41,13 @@ from aiperf.exporters.utils import normalize_endpoint_display
 from aiperf.post_processors.base_metrics_processor import BaseMetricsProcessor
 from aiperf.server_metrics.array_store import ServerMetricsArrayStore, run_history_io
 from aiperf.server_metrics.export_stats import compute_stats
+from aiperf.server_metrics.forked_map import forked_map, resolve_workers
 from aiperf.server_metrics.parquet_exporter import ServerMetricsParquetExporter
 from aiperf.server_metrics.storage import (
     HistogramTimeSeries,
     ScalarTimeSeries,
+    ServerMetricEntry,
+    ServerMetricKey,
     ServerMetricsHierarchy,
     ServerMetricsTimeSeries,
 )
@@ -669,6 +672,46 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
             int(data.timestamps[phase_indices[-1]]),
         )
 
+    def _compute_phase_series(
+        self,
+        metric_key: ServerMetricKey,
+        metric_entry: ServerMetricEntry,
+        *,
+        phase: CreditPhase,
+        phase_index: int | None,
+        slice_duration: float | None,
+    ) -> tuple[Any, int, int] | None:
+        """Compute one series over its samples in the phase, with their bounds."""
+        filtered_series: (
+            tuple[ScalarTimeSeries, int, int]
+            | tuple[HistogramTimeSeries, int, int]
+            | None
+        )
+        if isinstance(metric_entry.data, ScalarTimeSeries):
+            filtered_series = self._build_phase_filtered_scalar_series(
+                metric_entry.data, phase, phase_index
+            )
+        else:
+            filtered_series = self._build_phase_filtered_histogram_series(
+                metric_entry.data, phase, phase_index
+            )
+        if filtered_series is None:
+            return None
+
+        series_data, start_ns, end_ns = filtered_series
+        time_filter = TimeRangeFilter(
+            start_ns=start_ns,
+            end_ns=end_ns if end_ns > start_ns else start_ns + 1,
+        )
+        series_stats = compute_stats(
+            metric_entry.metric_type,
+            series_data,
+            time_filter,
+            labels=metric_key.labels_dict,
+            slice_duration=slice_duration,
+        )
+        return series_stats, start_ns, end_ns
+
     def _compute_phase_endpoint_summaries(
         self,
         phase: CreditPhase,
@@ -683,6 +726,23 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
         supersedes ``phase`` for sample filtering; without it, every sample
         carrying ``phase`` is included regardless of which instance produced it.
         """
+        entries = [
+            (metric_key, metric_entry)
+            for time_series in self._server_metrics_hierarchy.endpoints.values()
+            for metric_key, metric_entry in time_series.metrics.items()
+        ]
+        computed_series = iter(
+            forked_map(
+                lambda entry: self._compute_phase_series(
+                    *entry,
+                    phase=phase,
+                    phase_index=phase_index,
+                    slice_duration=slice_duration,
+                ),
+                entries,
+                resolve_workers(len(entries), f"{phase} statistics"),
+            )
+        )
         summaries: dict[str, ServerMetricsEndpointSummary] = {}
 
         for (
@@ -701,27 +761,10 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
             phase_end_ns: int | None = None
 
             for metric_key, metric_entry in time_series.metrics.items():
-                filtered_series: (
-                    tuple[ScalarTimeSeries, int, int]
-                    | tuple[HistogramTimeSeries, int, int]
-                    | None
-                )
-                if isinstance(metric_entry.data, ScalarTimeSeries):
-                    filtered_series = self._build_phase_filtered_scalar_series(
-                        metric_entry.data,
-                        phase,
-                        phase_index,
-                    )
-                else:
-                    filtered_series = self._build_phase_filtered_histogram_series(
-                        metric_entry.data,
-                        phase,
-                        phase_index,
-                    )
-                if filtered_series is None:
+                computed = next(computed_series)
+                if computed is None:
                     continue
-
-                series_data, start_ns, end_ns = filtered_series
+                series_stats, start_ns, end_ns = computed
                 phase_start_ns = (
                     start_ns
                     if phase_start_ns is None
@@ -729,17 +772,6 @@ class ServerMetricsAccumulator(BaseMetricsProcessor):
                 )
                 phase_end_ns = (
                     end_ns if phase_end_ns is None else max(phase_end_ns, end_ns)
-                )
-                time_filter = TimeRangeFilter(
-                    start_ns=start_ns,
-                    end_ns=end_ns if end_ns > start_ns else start_ns + 1,
-                )
-                series_stats = compute_stats(
-                    metric_entry.metric_type,
-                    series_data,
-                    time_filter,
-                    labels=metric_key.labels_dict,
-                    slice_duration=slice_duration,
                 )
                 if series_stats is None:
                     continue
